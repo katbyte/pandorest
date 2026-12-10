@@ -466,14 +466,21 @@ func (g *gen) samplePath(p definitions.PathParameter) (expr, wire string) {
 		return g.typeName("Unix") + "{Time: " + sampleTimeExpr + "}", strconv.FormatInt(sampleTime.Unix(), 10)
 	case definitions.UnixMillis:
 		return g.typeName("UnixMilli") + "{Time: " + sampleTimeExpr + "}", strconv.FormatInt(sampleTime.UnixMilli(), 10)
+	case definitions.UnixFloat:
+		return g.typeName("UnixFloat") + "{Time: " + sampleTimeExpr + "}", strconv.FormatInt(sampleTime.Unix(), 10)
 	case definitions.ID:
 		expr, wire := g.sampleID(p.Type.ReferenceName, p.Argument)
 
 		return expr, url.PathEscape(wire)
 	default:
 	}
-	// a slash in the value proves the argument is escaped
+	// a slash in the value proves the argument is escaped, or for the rest of a path that the slash is kept and the parts escaped
 	value := "p/" + p.Argument
+	if p.RestOfPath {
+		value += " 1"
+
+		return strconv.Quote(value), "p/" + url.PathEscape(p.Argument+" 1")
+	}
 
 	return strconv.Quote(value), url.PathEscape(value)
 }
@@ -503,6 +510,8 @@ func (g *gen) sampleOption(opt definitions.Option) (expr string, wire []string, 
 		return g.typeName("Unix") + "{Time: " + sampleTimeExpr + "}", []string{strconv.FormatInt(sampleTime.Unix(), 10)}, true
 	case definitions.UnixMillis:
 		return g.typeName("UnixMilli") + "{Time: " + sampleTimeExpr + "}", []string{strconv.FormatInt(sampleTime.UnixMilli(), 10)}, true
+	case definitions.UnixFloat:
+		return g.typeName("UnixFloat") + "{Time: " + sampleTimeExpr + "}", []string{strconv.FormatInt(sampleTime.Unix(), 10)}, true
 	case definitions.ID:
 		expr, wire := g.sampleID(opt.Type.ReferenceName, opt.Field)
 
@@ -631,7 +640,7 @@ func (g *gen) sampleJSON(t definitions.TypeRef) string {
 		return strconv.Quote(sampleTime.Format(g.svc.Dates[0]))
 	case definitions.Date:
 		return strconv.Quote(sampleTime.Format(g.svc.Days[0]))
-	case definitions.UnixSeconds:
+	case definitions.UnixSeconds, definitions.UnixFloat:
 		return strconv.FormatInt(sampleTime.Unix(), 10)
 	case definitions.UnixMillis:
 		return strconv.FormatInt(sampleTime.UnixMilli(), 10)
@@ -854,7 +863,7 @@ func (g *gen) emptyBodyJSON(o *definitions.Operation) (string, bool) {
 // zeroJSON is the JSON a required field of a model sends when nothing set
 // it, or false for a kind whose zero this cannot say.
 func (g *gen) zeroJSON(m *definitions.Model, f *definitions.Field) (string, bool) {
-	if g.fieldType(m, f)[0] == '*' || f.Type.Type == definitions.List || f.Type.Type == definitions.Dictionary {
+	if f.SendsNull || g.fieldType(m, f)[0] == '*' || f.Type.Type == definitions.List || f.Type.Type == definitions.Dictionary {
 		return "null", true
 	}
 	switch f.Type.Type {
@@ -864,7 +873,7 @@ func (g *gen) zeroJSON(m *definitions.Model, f *definitions.Field) (string, bool
 		return "0", true
 	case definitions.String:
 		return `""`, true
-	case definitions.DateTime, definitions.Date, definitions.UnixSeconds, definitions.UnixMillis:
+	case definitions.DateTime, definitions.Date, definitions.UnixSeconds, definitions.UnixMillis, definitions.UnixFloat:
 		return "null", true
 	case definitions.ID:
 		if g.idBase(f.Type.ReferenceName) == definitions.String {

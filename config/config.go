@@ -166,6 +166,12 @@ type Service struct {
 	// core.get_methods) named <name>-methods-<version>.json, from which each method becomes a call with its arguments in
 	// order, grouped by its namespace, and the package takes a client.Caller the repository writes over its connection.
 	Document Document
+	// MethodSeparator, for a JSON-RPC service, is what stands between a method's group and its own name: "." when empty
+	// (pool.dataset.query), "/" for Home Assistant (config/entity_registry/list). Ungrouped is the group a method with no group in
+	// its name is put in (Home Assistant's get_states under "core"), its name left as the server says it; empty, such a method is
+	// a group of its own.
+	MethodSeparator string
+	Ungrouped       string
 	// ReadRole, for a JSON-RPC service, names the role a method must allow for it to count as a read, which the sweep's read-only
 	// run and a caller that changes nothing go by (TrueNAS's READONLY_ADMIN); Reads names the methods that are reads without the
 	// role, and NotReads those that carry it and are not, each by the method's name as the server takes it. A name in either
@@ -303,14 +309,20 @@ type Service struct {
 	// limit the server leaves out must not read as either. A string: a
 	// server that keeps whatever a write leaves out and clears a field only
 	// when it is sent empty needs "" to go out, where a string by value is
-	// left out when empty. A boolean: in a model only ever answered it is
+	// left out when empty; a number in a record a request sends is the same, a 0 that means something (sea level) being left
+	// out by value, so it may be named whether or not the document says it may be null. A boolean: in a model only ever answered it is
 	// held by value, false when the server leaves it out, which is what
 	// every caller read it as; in a model a request body reaches it keeps
 	// the pointer unless the model is written whole, since by value it is
-	// always sent. KeepNull keeps the pointer anywhere.
-	// Each must be a boolean, a string, or a number the document declares
-	// nullable, or the import fails naming it.
+	// always sent. KeepNull keeps the pointer anywhere. A list of any of them: each item is held by pointer, so a null among the items is
+	// sent and read as one (a login's handler, ["homeassistant", null]).
+	// Each must be a boolean, a string, a number the document declares
+	// nullable or a request sends, or a list of them, or the import fails naming it.
 	KeepNull []string
+	// SendNull holds the document to its word on null in the records a request sends: a field it says may be null is a
+	// client.Nullable, which tells left out, null and a value apart, so a server that clears a value on null (Home Assistant) can be
+	// sent one. It takes the place of KeepNull on those fields. Without it such a field is held as any other and null cannot be sent.
+	SendNull bool
 	// Dates and Days say how the server writes a date-time and a date,
 	// which the document declares but never spells out. Set, every such
 	// field, option and path parameter is the package's Time or Day, a

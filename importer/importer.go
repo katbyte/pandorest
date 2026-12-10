@@ -44,7 +44,7 @@ func LoadDocument(cfg config.Service, log func(string)) (*openapi.Spec, error) {
 	if cfg.Document != config.JSONRPCDocument {
 		return openapi.Load(cfg.Path(cfg.Spec))
 	}
-	spec, notes, err := jsonrpc.Load(cfg.Path(cfg.Spec), cfg.Name, cfg.Version)
+	spec, notes, err := jsonrpc.LoadWith(cfg.Path(cfg.Spec), cfg.Name, cfg.Version, jsonrpc.Options{Separator: cfg.MethodSeparator, Ungrouped: cfg.Ungrouped})
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +86,7 @@ func FromSpec(cfg config.Service, spec *openapi.Spec, applied []string, log func
 	groups := im.importOperations()
 	im.checkReads()
 	// after the operations, since an answer declared inline is a model only once its operation is read (dockhand's document has no components at all)
-	im.keepNull()
+	im.keepNull(groups)
 	for _, g := range groups {
 		for i := range g.Operations {
 			im.markPageable(&g.Operations[i])
@@ -121,6 +121,9 @@ func FromSpec(cfg config.Service, spec *openapi.Spec, applied []string, log func
 	}
 	for _, name := range openapi.SortedKeys(groups) {
 		svc.Groups = append(svc.Groups, *groups[name])
+	}
+	if cfg.SendNull {
+		sendNull(svc)
 	}
 	if err := definitions.Validate(svc); err != nil {
 		return nil, err
@@ -162,27 +165,60 @@ func (im *importer) checkWords() {
 
 // keepNull marks the fields the service config names in KeepNull, which the
 // generator holds as pointers. A field the document no longer has, or that is
-// neither a string nor a nullable number, fails the import: the config then
+// neither a string nor a number that is nullable or sent, fails the import: the config then
 // names something the SDK cannot keep, and the entry must go or change.
-func (im *importer) keepNull() {
+func (im *importer) keepNull(groups map[string]*definitions.Group) {
+	if len(im.cfg.KeepNull) == 0 {
+		return
+	}
+	var operations []*definitions.Operation
+	for _, g := range groups {
+		for i := range g.Operations {
+			operations = append(operations, &g.Operations[i])
+		}
+	}
+	sent := definitions.Sent(im.models, operations)
+
 	for _, name := range im.cfg.KeepNull {
 		schema, prop, ok := strings.Cut(name, ".")
 		var field *definitions.Field
+		var model *definitions.Model
 		for _, m := range im.models {
 			// by the document's schema name, or by the model's own name for a record the document declares inline and the importer named
 			if ok && (m.SchemaName == schema || m.Name == schema) {
-				field = fieldNamed(m.Fields, prop)
+				field, model = fieldNamed(m.Fields, prop), m
 			}
 		}
 		switch {
 		case field == nil:
 			im.fail(fmt.Sprintf("the config's KeepNull names %s, a field the document does not have: change or remove the entry", name))
-		case !field.Type.Numeric() && field.Type.Type != definitions.String && field.Type.Type != definitions.Boolean:
-			im.fail(fmt.Sprintf("the config's KeepNull names %s, which is %s, not a boolean, a string or a number: change or remove the entry", name, field.Type))
-		case field.Type.Numeric() && !field.Nullable:
+		case field.Type.Type == definitions.List && field.Type.NestedItem != nil && plain(*field.Type.NestedItem):
+			// a list of them holds each by pointer, so a null among its items is kept
+			field.KeepsNull = true
+		case !plain(field.Type):
+			im.fail(fmt.Sprintf("the config's KeepNull names %s, which is %s, not a boolean, a string, a number or a list of them: change or remove the entry", name, field.Type))
+		case field.Type.Numeric() && !field.Nullable && !sent[model.Name]:
+			// in a record a request sends the pointer is how a 0 goes out, whatever the document says of null
 			im.fail(fmt.Sprintf("the config's KeepNull names %s, which the document no longer declares nullable: remove the entry", name))
 		default:
 			field.KeepsNull = true
+		}
+	}
+}
+
+// plain is whether a type is a boolean, a string or a number, which are what a pointer keeps the null of.
+func plain(t definitions.TypeRef) bool {
+	return t.Numeric() || t.Type == definitions.String || t.Type == definitions.Boolean
+}
+
+// sendNull marks every field the document says may be null, in the records a request sends, for the generator to hold as a
+// client.Nullable, so null can be sent where the server reads it as clearing the value.
+func sendNull(svc *definitions.Service) {
+	models := svc.Models()
+	for name := range svc.SentModels() {
+		m := models[name]
+		for i := range m.Fields {
+			m.Fields[i].SendsNull = m.Fields[i].Nullable
 		}
 	}
 }

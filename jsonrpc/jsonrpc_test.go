@@ -201,6 +201,31 @@ func TestParse(t *testing.T) {
 
 // What the loader refuses: a description that is not an object of methods, one with none, a method that answers two schemas,
 // and a parameter with no name or a name used twice.
+// A server that separates a method's group from its name with a slash has each grouped by what stands before the last one, and a
+// method with no group goes in the group the options name, or is a group of its own; every method keeps the name the server takes.
+func TestParseWith(t *testing.T) {
+	t.Parallel()
+
+	const doc = `{"config/entity_registry/list": {"accepts": [], "returns": []}, "get_states": {"accepts": [], "returns": []}, "pool.query": {"accepts": [], "returns": []}}`
+	spec, _, err := jsonrpc.ParseWith([]byte(doc), "T", "1", jsonrpc.Options{Separator: "/", Ungrouped: "core"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tag := range map[string]string{"config/entity_registry/list": "config/entity_registry", "get_states": "core", "pool.query": "core"} {
+		if op := spec.Paths[name]; op == nil || op.Call.Tags[0] != tag || op.Call.Call.Method != name || op.Call.OperationID != name {
+			t.Errorf("%s = %+v, want it in %s under its own name", name, op, tag)
+		}
+	}
+
+	spec, _, err = jsonrpc.ParseWith([]byte(`{"get_states": {"accepts": [], "returns": []}}`), "T", "1", jsonrpc.Options{Separator: "/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if op := spec.Paths["get_states"]; op.Call.Tags[0] != "get_states" {
+		t.Errorf("a method with no group and none named for it is in %s, want a group of its own", op.Call.Tags[0])
+	}
+}
+
 func TestParseRefuses(t *testing.T) {
 	t.Parallel()
 
@@ -211,6 +236,7 @@ func TestParseRefuses(t *testing.T) {
 		"a nameless param":    {`{"a.b": {"accepts": [{"type": "string"}], "returns": []}}`, "a.b: parameter 0 has no _name_"},
 		"a name used twice":   {`{"a.b": {"accepts": [{"type": "string", "_name_": "x"}, {"type": "string", "_name_": "x"}], "returns": []}}`, "a.b: two parameters are named x"},
 		"a name with a space": {`{"a b": {"accepts": [], "returns": []}}`, "a method's name has no space or slash"},
+		"a name with a slash": {`{"a/b": {"accepts": [], "returns": []}}`, "a method's name has no space or slash"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

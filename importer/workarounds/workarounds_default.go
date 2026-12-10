@@ -525,12 +525,16 @@ func UndeclaredDaysExcept(about About, except map[string][]string, names ...stri
 // every integer property with one of the names is declared one, for the
 // generated Unix or UnixMilli, which reads a number and writes one back. A
 // document never declares an epoch, so this is the only way a field becomes
-// one. It fails as UndeclaredDates does.
+// one. The unit "fractional seconds" is for seconds with a fraction (1796786040.123456), which a document declares a number,
+// not an integer: every number property with one of the names is the generated UnixFloat. It fails as UndeclaredDates does.
 func UndeclaredUnixDates(about About, unit string, names ...string) Workaround {
+	if unit == "fractional seconds" {
+		return declare(about, openapi.TypeNumber, openapi.FormatUnixFloat, nil, names)
+	}
 	format, ok := map[string]string{"seconds": openapi.FormatUnixSeconds, "milliseconds": openapi.FormatUnixMillis}[unit]
 	if !ok {
 		return defaultWorkaround{about, func(*openapi.Spec, func(string)) error {
-			return fmt.Errorf("unit %q is not seconds or milliseconds", unit)
+			return fmt.Errorf("unit %q is not seconds, milliseconds or fractional seconds", unit)
 		}}
 	}
 

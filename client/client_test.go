@@ -765,6 +765,9 @@ func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { retur
 func TestParameterForms(t *testing.T) {
 	t.Parallel()
 
+	if got := client.EscapePath("addons/core mqtt/a%b?"); got != "addons/core%20mqtt/a%25b%3F" {
+		t.Errorf("EscapePath = %q", got)
+	}
 	if got := client.CSV([]int{1, 2, 3}); got != "1,2,3" {
 		t.Errorf("CSV = %q", got)
 	}

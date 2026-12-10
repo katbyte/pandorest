@@ -9,11 +9,13 @@
 // its occurrences share where they have none (the query options of every query are QueryOptions), and otherwise each occurrence
 // by the method and parameter or the record and property it sits in. An enum is a type named for the record and property it
 // sits in. Each method becomes the Call operation of a path named for it, its parameters In "call" in order, its answer the 200
-// response, and its namespace (pool, pool.dataset) the tag it is grouped by.
+// response, and its namespace (pool, pool.dataset) the tag it is grouped by. Options say so for a server that separates the two
+// with something other than a dot, or has methods with no namespace.
 package jsonrpc
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,13 +80,28 @@ type discriminator struct {
 	Mapping      map[string]string `json:"mapping"`
 }
 
+// Options say how a server names its methods, where that is not TrueNAS's way.
+type Options struct {
+	// Separator stands between a method's group and its own name: "." when empty (pool.dataset.query), "/" for Home Assistant
+	// (config/entity_registry/list).
+	Separator string
+	// Ungrouped is the group a method with no group in its name is put in (Home Assistant's get_states), its name left as the
+	// server says it. Empty, such a method is a group of its own.
+	Ungrouped string
+}
+
 // Load reads a description from a file; title and version name the server in the document's info block.
 func Load(file, title, version string) (*openapi.Spec, []string, error) {
+	return LoadWith(file, title, version, Options{})
+}
+
+// LoadWith is Load for a server that names its methods its own way.
+func LoadWith(file, title, version string, opts Options) (*openapi.Spec, []string, error) {
 	data, err := os.ReadFile(file) //nolint:gosec // the path the service config names
 	if err != nil {
 		return nil, nil, err
 	}
-	spec, notes, err := Parse(data, title, version)
+	spec, notes, err := ParseWith(data, title, version, opts)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", file, err)
 	}
@@ -95,6 +112,13 @@ func Load(file, title, version string) (*openapi.Spec, []string, error) {
 // Parse reads a description into a document, and says in notes what it could not fold: a name under which two records
 // differ, which get numbered names, and a record named as the package names a method's answer.
 func Parse(data []byte, title, version string) (*openapi.Spec, []string, error) {
+	return ParseWith(data, title, version, Options{})
+}
+
+// ParseWith is Parse for a server that names its methods its own way.
+func ParseWith(data []byte, title, version string, opts Options) (*openapi.Spec, []string, error) {
+	opts.Separator = cmp.Or(opts.Separator, ".")
+
 	var methods map[string]*method
 	if err := json.Unmarshal(data, &methods); err != nil {
 		return nil, nil, fmt.Errorf("the description is not an object of methods: %w", err)
@@ -107,7 +131,7 @@ func Parse(data []byte, title, version string) (*openapi.Spec, []string, error) 
 	spec.Info.Title = title
 	spec.Info.Version = version
 	spec.Components.Schemas = map[string]*openapi.Schema{}
-	l := &loader{spec: spec, reserved: map[string]bool{}, placed: map[string]string{}, classes: map[string]map[string]int{}, owners: map[string][]string{}, enumOwners: map[string][]string{}}
+	l := &loader{spec: spec, opts: opts, reserved: map[string]bool{}, placed: map[string]string{}, classes: map[string]map[string]int{}, owners: map[string][]string{}, enumOwners: map[string][]string{}}
 	names := openapi.SortedKeys(methods)
 	for _, name := range names {
 		if err := l.check(name, methods[name]); err != nil {
@@ -137,6 +161,7 @@ func Parse(data []byte, title, version string) (*openapi.Spec, []string, error) 
 // loader folds the description's records into the document's components.
 type loader struct {
 	spec *openapi.Spec
+	opts Options
 	// reserved is each name the generated package declares for a method (<Method>Response, <Method>Answer), which no record
 	// may take
 	reserved map[string]bool
@@ -155,10 +180,10 @@ type loader struct {
 	notes  []string
 }
 
-// check refuses a method the loader cannot take: a name with a space or slash in it, more than one answer, or a parameter
-// with no name or a name used twice.
-func (*loader) check(name string, m *method) error {
-	if strings.Contains(name, " ") || strings.Contains(name, "/") {
+// check refuses a method the loader cannot take: a name with a space in it, or a slash where a slash is not what separates
+// its group from its name, more than one answer, or a parameter with no name or a name used twice.
+func (l *loader) check(name string, m *method) error {
+	if strings.Contains(name, " ") || (strings.Contains(name, "/") && l.opts.Separator != "/") {
 		return fmt.Errorf("%s: a method's name has no space or slash", name)
 	}
 	if len(m.Returns) > 1 {
@@ -454,8 +479,9 @@ func words(name string) []string {
 
 // method adds one method as the Call operation of a path named for it.
 func (l *loader) method(name string, m *method) {
-	namespace := name
-	if before, _, ok := strings.CutLast(name, "."); ok {
+	// a method with no group in its name is a group of its own, unless the options name one for them all
+	namespace := cmp.Or(l.opts.Ungrouped, name)
+	if before, _, ok := strings.CutLast(name, l.opts.Separator); ok {
 		namespace = before
 	}
 	op := &openapi.Operation{

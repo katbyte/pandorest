@@ -100,7 +100,10 @@ func (im *importer) typeRef(s *openapi.Schema, owner, field string) definitions.
 	case openapi.TypeInteger:
 		return integerType(s)
 	case openapi.TypeNumber:
-		if s.Format == "float" {
+		switch s.Format {
+		case openapi.FormatUnixFloat:
+			return definitions.TypeRef{Type: definitions.UnixFloat}
+		case "float":
 			return definitions.TypeRef{Type: definitions.Float}
 		}
 		return definitions.TypeRef{Type: definitions.Double}

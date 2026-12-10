@@ -100,6 +100,8 @@ type Parameter struct {
 	Style       string  `json:"style"`
 	Explode     *bool   `json:"explode"`
 	Schema      *Schema `json:"schema"`
+	// RestOfPath marks a path parameter that takes the rest of the path, slashes and all, which OpenAPI has no word for.
+	RestOfPath bool `json:"x-rest-of-path"`
 	// Added is set for a parameter a workaround added, which no document
 	// can say of its own: the importer keeps an added header named Accept,
 	// where it ignores a document's as OpenAPI says to.
@@ -234,10 +236,12 @@ type GoType struct {
 const SchemaRefPrefix = "#/components/schemas/"
 
 // FormatUnixSeconds and FormatUnixMillis are the formats a workaround gives an integer that is a date
-// (seconds or milliseconds since 1970), which no document declares.
+// (seconds or milliseconds since 1970), which no document declares; FormatUnixFloat is the one for a number that is
+// seconds since 1970 with a fraction (1796786040.123456).
 const (
 	FormatUnixSeconds = "unix-seconds"
 	FormatUnixMillis  = "unix-milliseconds"
+	FormatUnixFloat   = "unix-float-seconds"
 )
 
 // JSON schema type names.

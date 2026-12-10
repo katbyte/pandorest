@@ -86,6 +86,7 @@ type Case struct {
 	// why that is the server's behaviour rather than a bug to fix. Refused
 	// is the same for a call: the error name the server refuses it with
 	// (EACCES for a role it does not have, ENOENT for a record it has none of).
+	// A call expected refused needs no value for an argument: one nothing gives is sent as its zero.
 	Status  int
 	Refused string
 	Decode  bool
@@ -430,7 +431,7 @@ func (s Sweep) arguments(ctx context.Context, op *definitions.Operation, c Case)
 
 	if op.Call != nil {
 		// a call's arguments in order: the case's, the fixtures' by name, and otherwise the zero value, which one the server
-		// does not insist on may be left as
+		// does not insist on may be left as, and so may any of a call its case expects refused, since what is sent is not what is judged
 		if mt.NumIn() != len(op.Arguments)+1 {
 			return nil, fmt.Errorf("the method takes %d arguments for a call of %d", mt.NumIn()-1, len(op.Arguments))
 		}
@@ -443,7 +444,7 @@ func (s Sweep) arguments(ctx context.Context, op *definitions.Operation, c Case)
 			if !ok && a.Required {
 				value, ok = lookupFold(s.Fixtures.Options, a.Name)
 			}
-			if !ok && a.Required {
+			if !ok && a.Required && c.Refused == "" {
 				return nil, fmt.Errorf("no value for the argument %s", a.Name)
 			}
 			if ok {
@@ -1114,6 +1115,9 @@ func dropped(sent any, model reflect.Value, at string) []string {
 		model = model.Elem()
 	}
 
+	if _, ok := inside(model.Type()); ok {
+		return dropped(sent, model.MethodByName("Value").Call(nil)[0], at)
+	}
 	if heldWhole(model.Type()) {
 		return nil
 	}
@@ -1184,11 +1188,29 @@ func heldWhole(t reflect.Type) bool {
 	return t == rawMessage || t.Implements(unmarshaler) || reflect.PointerTo(t).Implements(unmarshaler)
 }
 
+// inside is the type a field that may be null holds (the T of a client.Nullable[T]), which the sweep judges in the field's place.
+func inside(t reflect.Type) (reflect.Type, bool) {
+	if !strings.HasPrefix(t.Name(), "Nullable[") {
+		return nil, false
+	}
+	value, ok := t.MethodByName("Value")
+	if !ok || value.Type.NumIn() != 1 || value.Type.NumOut() != 1 {
+		return nil, false
+	}
+
+	return value.Type.Out(0), true
+}
+
 // undeclared walks a decoded JSON value beside the Go type it decodes into
 // and records each object key the type has no field for, as Type.key.
 func undeclared(t reflect.Type, sent any, seen map[string]bool) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
+	}
+	if held, ok := inside(t); ok {
+		undeclared(held, sent, seen)
+
+		return
 	}
 	if heldWhole(t) || t.Kind() == reflect.Interface {
 		return

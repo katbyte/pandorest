@@ -168,6 +168,12 @@ func TestSweepCalls(t *testing.T) {
 	if out := s.Operation(t.Context(), ops["PoolGetInstance"]); len(out.Failures) != 1 || !strings.Contains(out.Failures[0], "no value for the argument id") {
 		t.Errorf("PoolGetInstance without an id = %+v", out)
 	}
+	// unless its case expects the call refused, which is enough by itself: the argument goes as its zero
+	n.calls = nil
+	s.Cases["PoolGetInstance"] = sweep.Case{Refused: "ENOENT", Why: "the server has no such pool"}
+	if out := s.Operation(t.Context(), ops["PoolGetInstance"]); len(out.Failures) != 0 || len(out.Notes) != 1 || !strings.Contains(out.Notes[0], "refused with ENOENT, as expected") || n.calls[0] != "pool.get_instance [0]" {
+		t.Errorf("PoolGetInstance refused with no id given = %+v, calls %q", out, n.calls)
+	}
 	s.Cases["PoolQuery"] = sweep.Case{Refused: "EACCES", Why: "it is not"}
 	if out := s.Operation(t.Context(), ops["PoolQuery"]); len(out.Failures) != 1 || !strings.Contains(out.Failures[0], "now answers; drop its case") {
 		t.Errorf("a stale refusal case = %+v", out)

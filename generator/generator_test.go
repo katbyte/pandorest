@@ -274,6 +274,10 @@ func TestGrouped(t *testing.T) {
 	if _, err := generator.Render(svc, generator.Options{Grouped: true, ImportPath: "x/mini", ClientImport: testClient}); err == nil || !strings.Contains(err.Error(), `the tag Image would be package "image", which the standard library or this layout already uses: name it in Packages`) {
 		t.Errorf("a tag named like a standard library package = %v", err)
 	}
+	// so is one named like a package generated files import from below its top: http beside net/http would not compile
+	if _, err := generator.Render(svc, generator.Options{Grouped: true, ImportPath: "x/mini", ClientImport: testClient, Packages: map[string]string{"Image": "http", "Sync": "syncs"}}); err == nil || !strings.Contains(err.Error(), `the tag Image would be package "http", which the standard library or this layout already uses`) {
+		t.Errorf("a tag named http = %v", err)
+	}
 	if _, err := generator.Render(svc, generator.Options{Grouped: true, ImportPath: "x/mini", ClientImport: testClient, Packages: map[string]string{"Image": "images", "Sync": "syncs", "Ghost": "g"}}); err == nil || !strings.Contains(err.Error(), "Packages names the tag Ghost, which the document has no operations under") {
 		t.Errorf("a stale Packages entry = %v", err)
 	}
@@ -1014,7 +1018,7 @@ func TestUnixDates(t *testing.T) {
       "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Event"}}}}}}},
     "/events/stream": {"get": {"operationId": "GetEventStream", "tags": ["Events"],
       "responses": {"200": {"content": {"text/event-stream": {"schema": {"type": "string", "format": "binary"}}}}}}}},
-  "components": {"schemas": {"Event": {"type": "object", "properties": {"name": {"type": "string"}, "timestamp": {"type": "integer"}, "at": {"type": "integer"}, "since": {"type": "integer"}, "count": {"type": "integer"}}}}}}`))
+  "components": {"schemas": {"Event": {"type": "object", "properties": {"name": {"type": "string"}, "timestamp": {"type": "integer"}, "at": {"type": "integer"}, "since": {"type": "integer"}, "count": {"type": "integer"}, "modified_at": {"type": "number"}}}}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1022,6 +1026,49 @@ func TestUnixDates(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := workarounds.UndeclaredUnixDates(workarounds.About{Name: "mini-millis", Service: "mini", Bug: "at is milliseconds"}, "milliseconds", "at").Apply(spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := workarounds.UndeclaredUnixDates(workarounds.About{Name: "mini-fractions", Service: "mini", Bug: "modified_at is seconds with a fraction"}, "fractional seconds", "modified_at").Apply(spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := workarounds.UndeclaredUnixDates(workarounds.About{Name: "mini-ghost", Service: "mini", Bug: "count is whole"}, "fractional seconds", "count").Apply(spec); err == nil || !strings.Contains(err.Error(), "no number property or parameter is called count") {
+		t.Errorf("fractional seconds on an integer = %v", err)
+	}
+	svc, err := importer.FromSpec(config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey"}, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := generateInModule(t, svc, generator.Options{})
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	for file, wants := range map[string][]string{
+		"time.go":                         {"type UnixFloat struct{ time.Time }", "return []byte(client.FormatUnixFloat(t.Time)), nil", "t.Time, err = client.ParseUnixFloat(data)", "type Unix struct{ time.Time }", "type UnixMilli struct{ time.Time }", "return json.Marshal(t.Unix())", "t.Time = time.UnixMilli(n).UTC()", "func (t Unix) String() string { return strconv.FormatInt(t.Unix(), 10) }"},
+		"events_model_event.go":           {"Timestamp  Unix      `json:\"timestamp,omitzero\"`", "At         UnixMilli `json:\"at,omitzero\"`", "Count      int       `json:\"count,omitempty\"`", "ModifiedAt UnixFloat `json:\"modified_at,omitzero\"`"},
+		"events_method_getevents.go":      {"Since Unix", "if !o.Since.IsZero() {\n\t\tout.Append(\"since\", o.Since.String())"},
+		"events_method_geteventat.go":     {"func (c Client) GetEventAt(ctx context.Context, at UnixMilli) (", "+ at.String(),"},
+		"events_method_geteventstream.go": {"func (r GetEventStreamResponse) Reader() (body io.ReadCloser, contentType string) {", "func (r GetEventStreamResponse) ContentLength() int64 {"},
+	} {
+		src := read(t, dir, file)
+		for _, want := range wants {
+			if !strings.Contains(src, want) {
+				t.Errorf("%s lacks %q:\n%s", file, want, src)
+			}
+		}
+	}
+}
+
+// A path parameter the document marks as the rest of the path is sent with its slashes kept and each part between escaped, beside one that
+// is a single part, and the generated test proves both on the wire, in either layout.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestRestOfPath(t *testing.T) {
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+    "/files/{root}/{path}": {"get": {"operationId": "GetFile", "tags": ["Files"], "parameters": [
+        {"name": "root", "in": "path", "required": true, "schema": {"type": "string"}},
+        {"name": "path", "in": "path", "required": true, "x-rest-of-path": true, "schema": {"type": "string"}}],
+      "responses": {"200": {"content": {"application/json": {"schema": {"type": "string"}}}}}}}}}`))
+	if err != nil {
 		t.Fatal(err)
 	}
 	svc, err := importer.FromSpec(config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey"}, spec, nil, nil)
@@ -1033,17 +1080,82 @@ func TestUnixDates(t *testing.T) {
 	goTool(t, dir, "test")
 
 	for file, wants := range map[string][]string{
-		"time.go":                         {"type Unix struct{ time.Time }", "type UnixMilli struct{ time.Time }", "return json.Marshal(t.Unix())", "t.Time = time.UnixMilli(n).UTC()", "func (t Unix) String() string { return strconv.FormatInt(t.Unix(), 10) }"},
-		"events_model_event.go":           {"Timestamp Unix      `json:\"timestamp,omitzero\"`", "At        UnixMilli `json:\"at,omitzero\"`", "Count     int       `json:\"count,omitempty\"`"},
-		"events_method_getevents.go":      {"Since Unix", "if !o.Since.IsZero() {\n\t\tout.Append(\"since\", o.Since.String())"},
-		"events_method_geteventat.go":     {"func (c Client) GetEventAt(ctx context.Context, at UnixMilli) (", "+ at.String(),"},
-		"events_method_geteventstream.go": {"func (r GetEventStreamResponse) Reader() (body io.ReadCloser, contentType string) {", "func (r GetEventStreamResponse) ContentLength() int64 {"},
+		"files_method_getfile.go":      {`"/files/" + url.PathEscape(root) + "/" + client.EscapePath(path),`},
+		"files_method_getfile_test.go": {`c.GetFile(t.Context(), "p/root", "p/path 1")`, `"/files/p%2Froot/p/path%201"`},
 	} {
 		src := read(t, dir, file)
 		for _, want := range wants {
 			if !strings.Contains(src, want) {
 				t.Errorf("%s lacks %q:\n%s", file, want, src)
 			}
+		}
+	}
+
+	dir = generateInModule(t, svc, generator.Options{Grouped: true, ImportPath: "github.com/katbyte/pandorest/generator/testdata/mini"})
+	goTool(t, dir+"/...", "vet")
+	goTool(t, dir+"/...", "test")
+}
+
+// nullItems is a test written into the generated package: a list whose nulls are kept sends a null among its items and reads one back.
+const nullItems = `package mini
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestNullItems(t *testing.T) {
+	t.Parallel()
+
+	sent, err := json.Marshal(Flow{Handler: []*string{new("homeassistant"), nil}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "{\"handler\":[\"homeassistant\",null]}"; string(sent) != want {
+		t.Errorf("sent %s, want %s", sent, want)
+	}
+
+	var got Flow
+	if err := json.Unmarshal([]byte("{\"handler\": [null, \"x\"], \"counts\": [0, null]}"), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Handler) != 2 || got.Handler[0] != nil || *got.Handler[1] != "x" || len(got.Counts) != 2 || *got.Counts[0] != 0 || got.Counts[1] != nil {
+		t.Errorf("read %+v", got)
+	}
+}
+`
+
+// A list KeepNull names holds each item by pointer, so a null among them is sent and read as one, where a plain list would send "" and
+// read a null as "". A list it does not name is left as it was.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestNullItems(t *testing.T) {
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+    "/flow": {"post": {"operationId": "PostFlow", "tags": ["Flows"],
+      "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Flow"}}}},
+      "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Flow"}}}}}}}},
+  "components": {"schemas": {"Flow": {"type": "object", "properties": {
+    "handler": {"type": "array", "items": {"type": "string", "nullable": true}},
+    "counts": {"type": "array", "items": {"type": "integer", "nullable": true}},
+    "tags": {"type": "array", "items": {"type": "string", "nullable": true}}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := importer.FromSpec(config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey", KeepNull: []string{"Flow.handler", "Flow.counts"}}, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := generateInModule(t, svc, generator.Options{})
+	if err := os.WriteFile(filepath.Join(dir, "nullitems_test.go"), []byte(nullItems), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	model := read(t, dir, "flows_model_flow.go")
+	for _, want := range []string{"Handler +\\[\\]\\*string +`json:\"handler,omitzero\"`", "Counts +\\[\\]\\*int +`json:\"counts,omitzero\"`", "Tags +\\[\\]string +`json:\"tags,omitzero\"`"} {
+		if !regexp.MustCompile(want).MatchString(model) {
+			t.Errorf("the record lacks %s:\n%s", want, model)
 		}
 	}
 }
@@ -1352,6 +1464,125 @@ func TestCalls(t *testing.T) {
 	if want := []string{"AuthLoginEx", "ConfigSave", "ConfigUpload", "CoreBulk", "PoolCreate", "PoolQueryCount", "PoolQueryOne", "PoolScrubRun", "PoolSetQuota"}; total != 11 || !reflect.DeepEqual(uncalled, want) {
 		t.Errorf("UncalledOn nas = %v of %d, want %v of 11", uncalled, total, want)
 	}
+}
+
+// nullMethods is one method that clears a value on null, as Home Assistant's registries do, and one that answers the same record.
+const nullMethods = `{
+  "entity.update": {"description": "Update an entity.", "roles": [], "accepts": [{"title": "RegistryEntry", "type": "object", "_name_": "fields", "_required_": true, "properties": {
+      "entity_id": {"title": "entity_id", "type": "string", "_name_": "entity_id", "_required_": true},
+      "area_id": {"title": "area_id", "anyOf": [{"type": "string"}, {"type": "null"}], "_name_": "area_id", "_required_": false},
+      "hidden_by": {"title": "hidden_by", "anyOf": [{"type": "string", "enum": ["user", "integration"]}, {"type": "null"}], "_name_": "hidden_by", "_required_": false},
+      "labels": {"title": "labels", "anyOf": [{"type": "array", "items": [{"type": "string"}]}, {"type": "null"}], "_name_": "labels", "_required_": false},
+      "hidden": {"title": "hidden", "anyOf": [{"type": "boolean"}, {"type": "null"}], "_name_": "hidden", "_required_": false},
+      "order": {"title": "order", "anyOf": [{"type": "integer"}, {"type": "null"}], "_name_": "order", "_required_": false},
+      "options": {"title": "options", "anyOf": [{"title": "RegistryOptions", "type": "object", "properties": {"unit": {"title": "unit", "type": "string", "_name_": "unit", "_required_": false}}}, {"type": "null"}], "_name_": "options", "_required_": false},
+      "unit": {"title": "unit", "anyOf": [{"type": "string"}, {"type": "null"}], "_name_": "unit", "_required_": true},
+      "name": {"title": "name", "type": "string", "_name_": "name", "_required_": false}}}],
+    "returns": [{"title": "RegistryEntry", "type": "object", "_name_": "result", "_required_": true, "properties": {
+      "entity_id": {"title": "entity_id", "type": "string", "_name_": "entity_id", "_required_": true},
+      "area_id": {"title": "area_id", "anyOf": [{"type": "string"}, {"type": "null"}], "_name_": "area_id", "_required_": false},
+      "hidden_by": {"title": "hidden_by", "anyOf": [{"type": "string", "enum": ["user", "integration"]}, {"type": "null"}], "_name_": "hidden_by", "_required_": false},
+      "labels": {"title": "labels", "anyOf": [{"type": "array", "items": [{"type": "string"}]}, {"type": "null"}], "_name_": "labels", "_required_": false},
+      "hidden": {"title": "hidden", "anyOf": [{"type": "boolean"}, {"type": "null"}], "_name_": "hidden", "_required_": false},
+      "order": {"title": "order", "anyOf": [{"type": "integer"}, {"type": "null"}], "_name_": "order", "_required_": false},
+      "options": {"title": "options", "anyOf": [{"title": "RegistryOptions", "type": "object", "properties": {"unit": {"title": "unit", "type": "string", "_name_": "unit", "_required_": false}}}, {"type": "null"}], "_name_": "options", "_required_": false},
+      "unit": {"title": "unit", "anyOf": [{"type": "string"}, {"type": "null"}], "_name_": "unit", "_required_": true},
+      "name": {"title": "name", "type": "string", "_name_": "name", "_required_": false}}}]},
+  "entity.get": {"description": "One entity's area.", "roles": [], "accepts": [{"title": "entity_id", "type": "string", "_name_": "entity_id", "_required_": true}],
+    "returns": [{"title": "RegistryArea", "type": "object", "_name_": "result", "_required_": true, "properties": {
+      "area_id": {"title": "area_id", "anyOf": [{"type": "string"}, {"type": "null"}], "_name_": "area_id", "_required_": false}}}]}
+}`
+
+// nullSent is a test written beside the generated package: a record goes out with a field null, one empty and the rest left
+// out, and comes back the same.
+const nullSent = `package registry
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/katbyte/pandorest/client"
+)
+
+func TestSendsNull(t *testing.T) {
+	t.Parallel()
+
+	sent, err := json.Marshal(RegistryEntry{EntityId: "light.desk", AreaId: client.Null[string](), HiddenBy: client.NullableOf(RegistryEntryHiddenByUser), Labels: client.NullableOf([]string{}), Order: client.NullableOf(0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := ` + "`" + `{"area_id":null,"entity_id":"light.desk","hidden_by":"user","labels":[],"order":0,"unit":null}` + "`" + `; string(sent) != want {
+		t.Errorf("sent %s, want %s", sent, want)
+	}
+
+	var back RegistryEntry
+	if err := json.Unmarshal(sent, &back); err != nil {
+		t.Fatal(err)
+	}
+	if order, ok := back.Order.Get(); !back.AreaId.IsNull() || !back.Hidden.IsZero() || !ok || order != 0 {
+		t.Errorf("read back as %+v", back)
+	}
+}
+`
+
+// With SendNull a field the document says may be null is a client.Nullable in the records a call sends, left out until set and
+// null when the document requires it and nothing is set; a record only ever answered is as it was, and so is every record without it.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestSendNull(t *testing.T) {
+	spec, _, err := jsonrpc.Parse([]byte(nullMethods), "Registry", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Service{Name: "registry", Package: "registry", Naming: config.OperationIDNaming, SendRequired: true}
+	plain, err := importer.FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := generator.Render(plain, generator.Options{ClientImport: testClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src := string(files["entity_model_registryentry.go"]); strings.Contains(src, "client.Nullable") || !regexp.MustCompile("AreaId +string +`json:\"area_id,omitempty\"`").MatchString(src) {
+		t.Errorf("without SendNull the record moved:\n%s", src)
+	}
+
+	cfg.SendNull = true
+	svc, err := importer.FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := generateInModule(t, svc, generator.Options{})
+	if err := os.WriteFile(filepath.Join(dir, "sendsnull_test.go"), []byte(nullSent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	entry := read(t, dir, "entity_model_registryentry.go")
+	for _, want := range []string{
+		"AreaId +client.Nullable\\[string\\] +`json:\"area_id,omitzero\"`",
+		"HiddenBy +client.Nullable\\[RegistryEntryHiddenBy\\] +`json:\"hidden_by,omitzero\"`",
+		"Labels +client.Nullable\\[\\[\\]string\\] +`json:\"labels,omitzero\"`",
+		"Hidden +client.Nullable\\[bool\\] +`json:\"hidden,omitzero\"`",
+		"Order +client.Nullable\\[int\\] +`json:\"order,omitzero\"`",
+		"Options +client.Nullable\\[RegistryOptions\\] +`json:\"options,omitzero\"`",
+		"Unit +client.Nullable\\[string\\] +`json:\"unit\"`", // required, so always sent: null with nothing set
+		"EntityId +string +`json:\"entity_id\"`",
+		"Name +string +`json:\"name,omitempty\"`",
+	} {
+		if !regexp.MustCompile(want).MatchString(entry) {
+			t.Errorf("the sent record lacks %s:\n%s", want, entry)
+		}
+	}
+	if src := read(t, dir, "entity_model_registryarea.go"); strings.Contains(src, "client.Nullable") {
+		t.Errorf("a record only ever answered holds a Nullable:\n%s", src)
+	}
+
+	// grouped, the types package names the base client the same way
+	dir = generateInModule(t, svc, generator.Options{Grouped: true, ImportPath: "github.com/katbyte/pandorest/generator/testdata/mini"})
+	goTool(t, dir+"/...", "vet")
+	goTool(t, dir+"/...", "test")
 }
 
 // A field a workaround names a Go type for is held as that type, imported from where the workaround says, and the package

@@ -10,7 +10,7 @@ The version is the release the document was taken from. For Emby and Jellyfin th
 
 A service can generate a package for every version it vendors by saying where each goes in `Outputs`. Each package is independent, so a caller can be on one version and import the next beside it for what it needs. `-version` runs a command on one of them.
 
-A JSON-RPC service (`Document: config.JSONRPCDocument`) vendors `<service>-methods-<version>.json` instead: the server's own list of its methods, as TrueNAS answers `core.get_methods`.
+A JSON-RPC service (`Document: config.JSONRPCDocument`) vendors `<service>-methods-<version>.json` instead: the server's own list of its methods, as TrueNAS answers `core.get_methods`. A schema in it may carry a `format` as an OpenAPI one does, so `"format": "date-time"` makes a field a date with no workaround.
 
 To refresh a document, vendor the new one beside the old, import it into its own definitions directory, read `diff -old <old dir> -new <new dir>`, and delete the old pair once the new one is in.
 
@@ -24,6 +24,7 @@ A repository that vendors its dependencies takes a new pandorest in this order: 
 | `Package`, `Output` | the generated package's name and directory, for a service generated from its highest version alone |
 | `Outputs` | each document's version to its package directory (`"4.10.0.40": "sdk/emby/4.10.0.40"`). Every version listed must be vendored and every document listed. `Output` is then unused |
 | `Document` | an OpenAPI document (the default) or `config.JSONRPCDocument`. For JSON-RPC each method is a call with its arguments in order, grouped by its namespace, and the generated `New` takes a `client.Caller` the repository writes over its connection. `Auth` then says nothing |
+| `MethodSeparator`, `Ungrouped` | for JSON-RPC: what stands between a method's group and its name, `.` unless set (Home Assistant's is `/`), and the group a method with no group in its name is put in, its name left as the server says it (`get_states` in `core` is `c.Core.GetStates`). Without `Ungrouped` such a method is a group of its own |
 | `ReadRole`, `Reads`, `NotReads` | for JSON-RPC: the role a method must allow to count as a read (TrueNAS's `READONLY_ADMIN`), the methods that are reads without it, and those that are not with it. Each name is held to the document |
 | `TypedUnions` | a value that is one of several records becomes a type of its own that hands the record over as the member asked for, told apart by the field the records name themselves by; off, it is raw JSON |
 | `Grouped`, `Packages`, `Module`, `ClientPackage` | the grouped layout (see [generated code](generated-code.md)): a package per tag, named for the tag unless `Packages` says otherwise (`"Package": "packages"`). The packages import one another under `Module`, read from `go.mod` when unset |
@@ -35,7 +36,8 @@ A repository that vendors its dependencies takes a new pandorest in this order: 
 | `PathPrefix`, `Words` | for path naming: a prefix left out of names (`/api/v3`), and the spelling of run-together segments (`episodefile` as `EpisodeFile`) |
 | `TagSuffix` | trimmed from tags to make group names (`Service` on Emby) |
 | `Paging`, `Pagings` | the query parameters and answer properties that make an operation a list, and whether it pages by start index or page number. A list gets `Complete` and `Each`. `Limit` may be empty where the server fixes the page size (TMDB), and `Items` where each answer names its list differently (Dockhand). `Pagings` are further shapes for a service whose lists do not all page alike. A service whose pages count from 0 says `FirstPage: new(0)` beside `ByPage` |
-| `KeepNull` | fields, as `Schema.property`, held as pointers because their zero is not their absence: a number whose null is not 0 (season 0 is the specials), or a string the server clears only when sent empty |
+| `KeepNull` | fields, as `Schema.property`, held as pointers because their zero is not their absence: a number whose null is not 0 (season 0 is the specials), a string the server clears only when sent empty, a number in a record a request sends whose 0 has to go out (an elevation of 0), or a list with nulls among its items, held as `[]*string` |
+| `SendNull` | in a record a request sends, a field the document says may be null is a `client.Nullable`, which is left out, null or a value, for a server that clears a value on null (Home Assistant). Off, such a field is held like any other and null cannot be sent |
 | `WrittenWhole` | settings schemas read and written back whole, whose empty strings and zeros are sent rather than left out |
 | `SendRequired` | a property the document requires is always sent |
 | `PreferJSON` | a response that lists JSON beside another type answers JSON, not a file |
@@ -48,7 +50,7 @@ A repository that vendors its dependencies takes a new pandorest in this order: 
 | `Client` | the source of `client.go` in place of the default, for a service that wants a `New` of another shape. It declares no imports and may use the standard packages generated code does |
 | `Notes` | a paragraph for the generated package's documentation |
 
-A name the config gets wrong fails the import rather than doing nothing: a `KeepNull` field that is neither a string nor a nullable number, a `WrittenWhole` schema that is not there, a `Words` entry that is not its key's letters.
+A name the config gets wrong fails the import rather than doing nothing: a `KeepNull` field that is not a boolean, a string, a number that is nullable or sent, or a list of them, a `WrittenWhole` schema that is not there, a `Words` entry that is not its key's letters.
 
 ## Ids
 

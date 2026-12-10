@@ -49,7 +49,7 @@ func Validate(svc *Service) error {
 				return
 			}
 			check(where, *t.NestedItem)
-		case Boolean, Integer, Integer64, Float, Double, String, RawObject, Any, RawFile, DateTime, Date, UnixSeconds, UnixMillis:
+		case Boolean, Integer, Integer64, Float, Double, String, RawObject, Any, RawFile, DateTime, Date, UnixSeconds, UnixMillis, UnixFloat:
 		case ID:
 			if svc.IDBase(t.ReferenceName) == "" {
 				problems = append(problems, fmt.Sprintf("%s: id of a kind the service does not declare %q", where, t.ReferenceName))
@@ -77,6 +77,11 @@ func Validate(svc *Service) error {
 		}
 		if len(o.ExpectedStatusCodes) == 0 && o.Call == nil {
 			problems = append(problems, o.Name+": no expected status codes")
+		}
+		for _, p := range o.PathParameters {
+			if p.RestOfPath && p.Type.Type != String {
+				problems = append(problems, fmt.Sprintf("%s: path parameter %s takes the rest of the path and is %s, not a String", o.Name, p.Name, p.Type))
+			}
 		}
 		if o.Call != nil && (len(o.PathParameters) > 0 || len(o.Options) > 0 || o.Request != nil) {
 			problems = append(problems, o.Name+": a call has arguments alone, not path parameters, options or a request body")

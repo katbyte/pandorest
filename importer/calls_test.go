@@ -154,3 +154,50 @@ func TestCallReadsRefused(t *testing.T) {
 		}
 	}
 }
+
+// With SendNull a field the document says may be null is marked in a record a call sends, and nowhere else: not in a record only
+// answered, not a field that may not be null, and not at all without it.
+func TestSendNull(t *testing.T) {
+	t.Parallel()
+
+	const doc = `{
+  "area.update": {"description": "Update.", "roles": [],
+    "accepts": [{"title": "AreaUpdate", "type": "object", "_name_": "fields", "_required_": true, "properties": {
+      "name": {"title": "name", "type": "string", "_name_": "name", "_required_": true},
+      "icon": {"title": "icon", "anyOf": [{"type": "string"}, {"type": "null"}], "_name_": "icon", "_required_": false},
+      "floor": {"title": "floor", "anyOf": [{"title": "AreaFloor", "type": "object", "properties": {"level": {"title": "level", "anyOf": [{"type": "integer"}, {"type": "null"}], "_name_": "level", "_required_": false}}}, {"type": "null"}], "_name_": "floor", "_required_": false}}}],
+    "returns": [{"title": "AreaEntry", "type": "object", "_name_": "result", "_required_": true, "properties": {
+      "picture": {"title": "picture", "anyOf": [{"type": "string"}, {"type": "null"}], "_name_": "picture", "_required_": false}}}]}
+}`
+	spec, _, err := jsonrpc.Parse([]byte(doc), "Areas", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	marked := func(cfg config.Service) []string {
+		svc, err := FromSpec(cfg, spec, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for name, m := range svc.Models() {
+			for _, f := range m.Fields {
+				if f.SendsNull {
+					out = append(out, name+"."+f.JSONName)
+				}
+			}
+		}
+		slices.Sort(out)
+
+		return out
+	}
+
+	cfg := config.Service{Name: "areas", Package: "areas", Naming: config.OperationIDNaming}
+	if got := marked(cfg); len(got) != 0 {
+		t.Errorf("without SendNull %v are marked", got)
+	}
+	cfg.SendNull = true
+	if got, want := marked(cfg), []string{"AreaFloor.level", "AreaUpdate.floor", "AreaUpdate.icon"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("with SendNull %v are marked, want %v", got, want)
+	}
+}

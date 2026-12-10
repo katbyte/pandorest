@@ -221,7 +221,7 @@ func TestDefaultWorkaroundFailures(t *testing.T) {
 		{"a date no string property is called", workarounds.UndeclaredDates(a, "createdAt", "updatedAt"), "no string property or parameter is called updatedAt"},
 		{"an exception that excludes nothing", workarounds.UndeclaredDatesExcept(a, map[string][]string{"GET /Things": {"createdAt"}}, "createdAt"), "GET /Things has no string called createdAt to leave alone"},
 		{"an epoch no integer property is called", workarounds.UndeclaredUnixDates(a, "seconds", "createdAt"), "no integer property or parameter is called createdAt"},
-		{"an epoch in no known unit", workarounds.UndeclaredUnixDates(a, "minutes", "stamp"), `unit "minutes" is not seconds or milliseconds`},
+		{"an epoch in no known unit", workarounds.UndeclaredUnixDates(a, "minutes", "stamp"), `unit "minutes" is not seconds, milliseconds or fractional seconds`},
 		{"a joined list no parameter has", workarounds.JoinedLists(a, map[string]workarounds.Joined{"ghosts": {Of: "string"}}), "no plain string parameter is called ghosts"},
 		{"a joined list of what is not an enum", workarounds.JoinedLists(a, map[string]workarounds.Joined{"kinds": {Of: "Thing"}}), `kinds: Of "Thing" is not an enum schema of the document, or "string"`},
 		{"a joined list in an operation that has none", workarounds.JoinedLists(a, map[string]workarounds.Joined{"kinds": {Of: "Kind", In: []string{"GET /Stats"}}}), `kinds: In "GET /Stats" matches no operation`},

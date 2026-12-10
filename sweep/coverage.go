@@ -123,7 +123,7 @@ func classify(t reflect.Type) (kind placeKind, enum string) {
 	return 0, ""
 }
 
-// isDate reports whether a type is a generated Time, Day, Unix or UnixMilli: a struct around time.Time.
+// isDate reports whether a type is a generated Time, Day, Unix, UnixMilli or UnixFloat: a struct around time.Time.
 func isDate(t reflect.Type) bool {
 	if t.Kind() != reflect.Struct || t.NumField() == 0 {
 		return false

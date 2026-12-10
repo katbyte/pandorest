@@ -158,6 +158,8 @@ type PathParameter struct {
 	// Argument is the Go argument name.
 	Argument string  `json:"Argument"`
 	Type     TypeRef `json:"Type"`
+	// RestOfPath is set for a placeholder that takes the rest of the path: its slashes are sent as slashes and each part between is escaped.
+	RestOfPath bool `json:"RestOfPath,omitempty"`
 }
 
 // Option locations.
@@ -298,6 +300,9 @@ type Field struct {
 	// empty: the fields the service config names in KeepNull. Every other
 	// number and string is held by value.
 	KeepsNull bool `json:"KeepsNull,omitempty"`
+	// SendsNull makes the generated field a client.Nullable, which tells left out, null and a value apart: the fields the document
+	// says may be null, in the records a request sends, of a service whose config sets SendNull.
+	SendsNull bool `json:"SendsNull,omitempty"`
 }
 
 // Constant is a string enum.
@@ -345,6 +350,9 @@ const (
 	// UnixMilli, which read a number and write one back.
 	UnixSeconds ObjectType = "UnixSeconds"
 	UnixMillis  ObjectType = "UnixMillis"
+	// UnixFloat is a number a workaround or the document declares a date in seconds since 1970 with a fraction, held as
+	// the package's UnixFloat.
+	UnixFloat ObjectType = "UnixFloat"
 	// ID is a kind of id the service tells apart (Service.IDs), named in
 	// ReferenceName, held as a named type over its base.
 	ID ObjectType = "ID"
@@ -424,6 +432,46 @@ func (s *Service) Models() map[string]*Model {
 	}
 
 	return out
+}
+
+// SentModels is every model a request body or a call's argument reaches, itself or through a field, a list or a map of it.
+func (s *Service) SentModels() map[string]bool {
+	return Sent(s.Models(), s.Operations())
+}
+
+// Sent is SentModels for models and operations not yet gathered into a service, as the importer holds them.
+func Sent(models map[string]*Model, operations []*Operation) map[string]bool {
+	sent := map[string]bool{}
+	var reach func(t TypeRef)
+	reach = func(t TypeRef) {
+		switch {
+		case t.NestedItem != nil:
+			reach(*t.NestedItem)
+		case t.Type == Reference:
+			m := models[t.ReferenceName]
+			if m == nil || sent[m.Name] {
+				return
+			}
+			sent[m.Name] = true
+			for i := range m.Fields {
+				reach(m.Fields[i].Type)
+			}
+			// a union that is sent sends one of its members
+			for _, member := range m.Members {
+				reach(TypeRef{Type: Reference, ReferenceName: member.Model})
+			}
+		}
+	}
+	for _, o := range operations {
+		if o.Request != nil {
+			reach(o.Request.Type)
+		}
+		for _, a := range o.Arguments {
+			reach(a.Type)
+		}
+	}
+
+	return sent
 }
 
 // Constants returns every constant of the service by name.

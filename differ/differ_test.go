@@ -112,6 +112,7 @@ func TestDiffBodiesAndPaths(t *testing.T) {
 	get.Pageable = nil
 	del := &newer.Groups[0].Operations[1]
 	del.PathParameters[0].Type = definitions.TypeRef{Type: definitions.Integer}
+	del.PathParameters[0].RestOfPath = true
 	del.Request = &definitions.Body{ContentType: "application/json", Type: ref("Item")}
 	del.ExpectedStatusCodes = []int{200}
 	newer.Groups = append(newer.Groups, definitions.Group{Name: "Moved"})
@@ -127,6 +128,7 @@ func TestDiffBodiesAndPaths(t *testing.T) {
 		"~ operation DeleteItem (DELETE /Items/{Id})",
 		"    ~ tag Items -> Moved\n",
 		"    ~ path parameter 1: id String -> id Integer [breaking]",
+		"    ~ path parameter 1: id takes the rest of the path false -> true [breaking]",
 		"    + request Reference(Item) (application/json) [breaking]",
 		"    ~ expected status codes [204] -> [200] [breaking]",
 	} {
@@ -176,6 +178,7 @@ func TestDiffBreaking(t *testing.T) {
 	get.Options[1].Field = "FieldList"    // Fields
 	newer.Groups[0].Models[0].Fields[2].Name = "URL"
 	newer.Groups[0].Models[0].Fields[0].KeepsNull = true
+	newer.Groups[0].Models[0].Fields[1].SendsNull = true
 	newer.Groups[0].Models[1].Union = []string{"Item", "Other"}
 
 	r := Diff(wired(), newer)
@@ -195,6 +198,7 @@ func TestDiffBreaking(t *testing.T) {
 		"~ model Item",
 		"    ~ field Url: Go name Url -> URL [breaking]",
 		"    ~ field Id: keeps null false -> true [breaking]",
+		"    ~ field Tags: sends null false -> true [breaking]",
 		"~ model Union",
 		"    ~ union [Item] -> [Item Other] [breaking]",
 	} {

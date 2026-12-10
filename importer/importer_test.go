@@ -290,6 +290,20 @@ func TestImportFailures(t *testing.T) {
 			want:  "GET /Items/{itemId}: path parameter {itemId} is not declared",
 		},
 		{
+			name: "the rest of a path that is a number",
+			patch: func(s *openapi.Spec) {
+				s.Operation("GET", "/Items/{itemId}/Images/{imageType}/{index}").Parameter(openapi.InPath, "index").RestOfPath = true
+			},
+			want: "GET /Items/{itemId}/Images/{imageType}/{index}: path parameter {index} is marked x-rest-of-path and is Integer, not plain text",
+		},
+		{
+			name: "the rest of a path on a query parameter",
+			patch: func(s *openapi.Spec) {
+				s.Operation("GET", "/Items").Parameter(openapi.InQuery, "old").RestOfPath = true
+			},
+			want: `GET /Items: parameter "old" is marked x-rest-of-path and is not in the path`,
+		},
+		{
 			name: "declared parameter the template lacks",
 			patch: func(s *openapi.Spec) {
 				op := s.Operation("GET", "/Items")
@@ -731,20 +745,22 @@ func TestKeepNull(t *testing.T) {
 		spec.Components.Schemas["Item"].Properties["Season"] = &openapi.Schema{Type: openapi.TypeInteger, Nullable: true}
 		// an inline record the importer names, which KeepNull reaches by that name
 		spec.Components.Schemas["Item"].Properties["Blur"].Properties["Ok"] = &openapi.Schema{Type: openapi.TypeBoolean}
+		// a list with nulls among its items, each of which a pointer keeps
+		spec.Components.Schemas["Item"].Properties["Handler"] = &openapi.Schema{Type: openapi.TypeArray, Items: &openapi.Schema{Type: openapi.TypeString, Nullable: true}}
 		cfg := miniConfig
 		cfg.KeepNull = keep
 
 		return FromSpec(cfg, spec, nil, func(msg string) { t.Log(msg) })
 	}
 
-	svc, err := importKeeping(t, "Item.Season", "Item.Id", "ItemBlur.Ok")
+	svc, err := importKeeping(t, "Item.Season", "Item.Id", "ItemBlur.Ok", "Item.Handler")
 	if err != nil {
 		t.Fatal(err)
 	}
 	kept := 0
 	for _, m := range svc.Models() {
 		for _, f := range m.Fields {
-			want := m.SchemaName == "Item" && (f.JSONName == "Season" || f.JSONName == "Id") || m.Name == "ItemBlur" && f.JSONName == "Ok"
+			want := m.SchemaName == "Item" && (f.JSONName == "Season" || f.JSONName == "Id" || f.JSONName == "Handler") || m.Name == "ItemBlur" && f.JSONName == "Ok"
 			if f.KeepsNull != want {
 				t.Errorf("%s.%s keeps null %t, want %t", m.Name, f.JSONName, f.KeepsNull, want)
 			}
@@ -753,8 +769,8 @@ func TestKeepNull(t *testing.T) {
 			}
 		}
 	}
-	if kept != 3 {
-		t.Errorf("%d fields keep null, want Item.Season, Item.Id and ItemBlur.Ok alone", kept)
+	if kept != 4 {
+		t.Errorf("%d fields keep null, want Item.Season, Item.Id, Item.Handler and ItemBlur.Ok alone", kept)
 	}
 
 	// an answer declared inline, in a document with no components, is a model only once its operation is read
@@ -773,15 +789,25 @@ func TestKeepNull(t *testing.T) {
 	}
 
 	for keep, want := range map[string]string{
-		"Item.Ghost":  "KeepNull names Item.Ghost, a field the document does not have",
-		"Ghost.Id":    "KeepNull names Ghost.Id, a field the document does not have",
-		"ItemSeason":  "KeepNull names ItemSeason, a field the document does not have",
-		"Item.Parent": "KeepNull names Item.Parent, which is Reference(Item), not a boolean, a string or a number",
-		"Item.Rating": "KeepNull names Item.Rating, which the document no longer declares nullable",
+		"Item.Ghost":                       "KeepNull names Item.Ghost, a field the document does not have",
+		"Ghost.Id":                         "KeepNull names Ghost.Id, a field the document does not have",
+		"ItemSeason":                       "KeepNull names ItemSeason, a field the document does not have",
+		"Item.Parent":                      "KeepNull names Item.Parent, which is Reference(Item), not a boolean, a string, a number or a list of them",
+		"Item.Children":                    "KeepNull names Item.Children, which is List[Reference(Item)], not a boolean, a string, a number or a list of them",
+		"QueryResultItem.TotalRecordCount": "KeepNull names QueryResultItem.TotalRecordCount, which the document no longer declares nullable",
 	} {
 		if _, err := importKeeping(t, keep); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("KeepNull %s: err = %v, want containing %q", keep, err, want)
 		}
+	}
+
+	// a number the document does not call nullable is kept all the same in a record a request sends, where the pointer is how a 0 goes out
+	svc, err = importKeeping(t, "Item.Rating")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := fieldNamed(svc.Models()["Item"].Fields, "Rating"); f == nil || !f.KeepsNull || f.Nullable {
+		t.Errorf("Item.Rating = %+v, want kept though not nullable", f)
 	}
 }
 
@@ -908,6 +934,49 @@ func TestImportJSONRPCFromFile(t *testing.T) {
 	}
 	if g := find(svc.Groups, func(g definitions.Group) bool { return g.Name == "Pool" }); g == nil {
 		t.Errorf("Import of a methods file: no Pool group among %d groups", len(svc.Groups))
+	}
+}
+
+// A server that names its methods with slashes, some with no group, says so in its config: each method keeps the name the server
+// takes it by, its group is what stands before the last slash, and one with no group lives in the group the config names.
+func TestImportJSONRPCSeparator(t *testing.T) {
+	t.Parallel()
+
+	const commands = `{
+  "config/entity_registry/list": {"description": "Every entity.", "roles": [], "accepts": [], "returns": [{"type": "array", "items": [{}]}]},
+  "get_states": {"description": "Every state.", "roles": [], "accepts": [], "returns": [{"type": "array", "items": [{}]}]}
+}`
+	root := t.TempDir()
+	cfg := config.Service{Name: "ha", Package: "ha", Naming: config.OperationIDNaming, Document: config.JSONRPCDocument, MethodSeparator: "/", Ungrouped: "core"}.In(root)
+	if err := os.MkdirAll(filepath.Join(root, config.DefaultDir), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, config.DefaultDir, "ha-methods-1.json"), []byte(commands), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := cfg.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := Import(cfg, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]string{}
+	for _, g := range svc.Groups {
+		for _, o := range g.Operations {
+			got[g.Name+"."+o.Name] = o.Call.Method
+		}
+	}
+	if want := map[string]string{"ConfigEntityRegistry.ConfigEntityRegistryList": "config/entity_registry/list", "Core.GetStates": "get_states"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the methods by group = %v, want %v", got, want)
+	}
+
+	// without the separator a slash is still refused, and without a group named a method with none is a group of its own
+	cfg.MethodSeparator = ""
+	if _, err := Import(cfg, nil, nil); err == nil || !strings.Contains(err.Error(), "a method's name has no space or slash") {
+		t.Errorf("a slash with no separator named = %v", err)
 	}
 }
 

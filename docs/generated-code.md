@@ -56,6 +56,8 @@ A method takes `ctx`, the path parameters, the body (`input`: the model by value
 
 With `InlineSingleOptions` an operation with one option takes it as an argument: `c.GetMovieLookup(ctx, term)` or `c.GetMovieLookup(ctx)`. A required one is plain, an optional one variadic, a list as its elements. An operation with two or more keeps the struct, as does a list that pages.
 
+A path parameter is escaped, slashes included, so an id with a slash in it stays one part of the path. One the document marks `"x-rest-of-path": true` takes everything after it: `c.GetHassio(ctx, "addons/core_mosquitto/info")` keeps its slashes and escapes each part between.
+
 ```go
 res, err := c.GetItems(ctx, emby.GetItemsOptions{Recursive: new(true), Limit: new(50)})
 res.HttpResponse // set whenever the server answered, its body readable again
@@ -67,7 +69,8 @@ all.Items        // every page
 
 - Options are sent only when set. A boolean or a number is a pointer, so false and 0 can be asked for. An empty string or list is skipped.
 - In models, booleans are `*bool` and lists and maps are `omitzero`, so a body can leave a flag to the server's default, send an explicit false, and clear a list with an empty one.
-- Numbers in models are held by value, a null read as 0, except the fields `KeepNull` names.
+- Numbers in models are held by value, a null read as 0, except the fields `KeepNull` names. A list it names holds each item by pointer, so `[]*string{new("homeassistant"), nil}` sends a null among the items.
+- With `SendNull`, a field the document says may be null is a `client.Nullable` in the records a request sends: left out until set, `client.Null[string]()` to send null, `client.NullableOf("kitchen")` to send a value, and `Get()` or `Value()` to read one.
 - `Answer` is a pointer for a struct, enum or primitive, and the value for a list, map or raw JSON. `Answered()` says whether a body came and was decoded. A struct answer is also embedded, so `res.Answer.Name` may be read as `res.Name`, a zero record when nothing was answered. `res.Record()` is the record as a value, or an error when none was answered.
 - An operation that answers a file has no `Answer`. Its body is left unread in `HttpResponse.Body`. `WriteTo(w)` copies it out and closes it. `Bytes(limit)` reads it whole, failing rather than cutting short a file over `limit`. `Reader()` hands the body over with its content type. `ContentLength()` and `Filename()` say what the server said of it. An event stream has `Reader` and `ContentLength` only.
 - A status outside the expected ones is a `*client.StatusError`, returned with the response. A redirect an operation documents is not an error; see [the base client](base-client.md).

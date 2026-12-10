@@ -101,6 +101,8 @@ Each lives in the repository that vendors its document, beside the MCP server bu
 
 **A JSON-RPC server** with no OpenAPI document, such as TrueNAS, gives its own list of methods instead. Each becomes a call with its arguments in order, and the generated `New` takes a connection the repository writes. The package never sees a socket.
 
+**A server with no document at all** has its Python source. Package `python` reads that far enough for a repository to write the document itself, without running any of it. It is in [docs/reading-python.md](docs/reading-python.md).
+
 ## Pieces
 
 | Package | Does |
@@ -116,6 +118,7 @@ Each lives in the repository that vendors its document, beside the MCP server bu
 | `generator` | writes the package from the definitions |
 | `sweep` | calls every read of a generated client against a real server, for a live test |
 | `client` | the base client every generated package sends through |
+| `python` | reads Python source, for a repository that writes its document from a server's code |
 
 ## How this is built
 

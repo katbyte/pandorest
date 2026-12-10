@@ -68,6 +68,10 @@ A method whose answer is a file, or that takes files beside its arguments, needs
 
 A server that shows a secret only to some callers sends the rest a placeholder, `********`, in its place whatever the field's type, so a number or a record arrives as text and the whole answer fails to read. A field the `NamedTypes` workaround holds as `client.Secret[T]` reads either: `Value` is the value and `Hidden` says the placeholder came. Written back, a hidden value goes out as the placeholder it came as. Printed, by itself or inside a record, it shows `***`, so a record logged by mistake gives nothing away.
 
+## A field sent as null
+
+A server that clears a value when it is sent null needs a field that can say so. A service that sets `SendNull` holds such fields as `client.Nullable[T]`: the zero is left out, `client.Null[T]()` is null and `client.NullableOf(v)` is a value, its zero included. Read back, `Get()` hands over the value and whether there is one, `Value()` the value or the zero, and `IsNull()` says the server sent null.
+
 ## A base client of the repository's own
 
 A repository can keep a base client of its own and name it in `ClientImport`. Generated code calls `New(baseURL, authorizer, ...Option)`, `RequestOptions`, `NewRequest`, `Marshal`, `SetBody`, `Execute`, `Response.Unmarshal`, `Headers` and `QueryParams` with `Append`, `CSV`, `JSONObject`, `DeepObject`, `DefaultPageSize` and `StatusCode`. Its tests set `HTTPClient` and read `BaseURL`.
