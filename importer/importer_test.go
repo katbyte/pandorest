@@ -728,6 +728,33 @@ func TestOptionUndefinedRef(t *testing.T) {
 	}
 }
 
+// With ExtraKeys a record the document says takes keys beyond its named fields keeps them, and no other record does: not one that
+// says it takes no others, and not one without the switch.
+func TestExtraKeys(t *testing.T) {
+	t.Parallel()
+
+	spec, err := openapi.Parse([]byte(miniSpec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Components.Schemas["Item"].AdditionalProperties = []byte(`true`)
+	spec.Components.Schemas["Unused"].AdditionalProperties = []byte(`false`)
+
+	for on, want := range map[bool]bool{true: true, false: false} {
+		cfg := miniConfig
+		cfg.ExtraKeys = on
+		svc, err := FromSpec(cfg, spec, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, m := range svc.Models() {
+			if keeps := m.SchemaName == "Item" && want; m.ExtraKeys != keeps {
+				t.Errorf("with ExtraKeys %t, %s keeps extra keys %t, want %t", on, name, m.ExtraKeys, keeps)
+			}
+		}
+	}
+}
+
 // The fields the service config names in KeepNull are kept apart from their
 // zero, and nothing else is; a name that is neither a string nor a nullable
 // number fails the import, so a stale entry is noticed rather than keeping

@@ -1160,6 +1160,98 @@ func TestNullItems(t *testing.T) {
 	}
 }
 
+// triggerMethods is a service whose trigger record has named fields and takes others beside them, which each integration adds.
+const triggerMethods = `{
+  "trigger.capabilities": {"description": "What a trigger can do.", "roles": [], "accepts": [{"title": "Trigger", "type": "object", "_name_": "trigger", "_required_": true,
+      "additionalProperties": true, "properties": {
+        "device_id": {"title": "device_id", "type": "string", "_name_": "device_id", "_required_": true},
+        "domain": {"title": "domain", "type": "string", "_name_": "domain", "_required_": true},
+        "extra": {"title": "extra", "type": "string", "_name_": "extra", "_required_": false}}}],
+    "returns": [{"title": "Capabilities", "type": "object", "_name_": "result", "_required_": true, "properties": {
+        "trigger": {"title": "Trigger", "type": "object", "additionalProperties": true, "properties": {
+          "device_id": {"title": "device_id", "type": "string", "_name_": "device_id", "_required_": true},
+          "domain": {"title": "domain", "type": "string", "_name_": "domain", "_required_": true},
+          "extra": {"title": "extra", "type": "string", "_name_": "extra", "_required_": false}}}}}]}
+}`
+
+// triggerKept is a test written into the generated package: a trigger read with keys of its own sends them back with the rest.
+const triggerKept = `package devices
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestTriggerKeepsItsKeys(t *testing.T) {
+	t.Parallel()
+
+	var got Trigger
+	if err := json.Unmarshal([]byte("{\"device_id\": \"d1\", \"domain\": \"hue\", \"extra\": \"e\", \"type\": \"turned_on\", \"subtype\": 2}"), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.DeviceId != "d1" || got.Extra != "e" || len(got.OtherKeys) != 2 || got.OtherKeys["type"] != "turned_on" {
+		t.Errorf("read %+v", got)
+	}
+
+	sent, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "{\"device_id\":\"d1\",\"domain\":\"hue\",\"extra\":\"e\",\"subtype\":2,\"type\":\"turned_on\"}"; string(sent) != want {
+		t.Errorf("sent %s, want %s", sent, want)
+	}
+}
+`
+
+// With ExtraKeys a record the document says takes keys beyond its named fields keeps them, in OtherKeys where it has a field called
+// Extra, read and written with the rest; the package builds, vets and passes its tests in either layout. Without it the record moves not.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestExtraKeys(t *testing.T) {
+	spec, _, err := jsonrpc.Parse([]byte(triggerMethods), "Devices", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Service{Name: "devices", Package: "devices", Naming: config.OperationIDNaming, SendRequired: true}
+	plain, err := importer.FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := generator.Render(plain, generator.Options{ClientImport: testClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src := string(files["trigger_model_trigger.go"]); strings.Contains(src, "OtherKeys") || strings.Contains(src, "MarshalJSON") {
+		t.Errorf("without ExtraKeys the record moved:\n%s", src)
+	}
+
+	cfg.ExtraKeys = true
+	svc, err := importer.FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := generateInModule(t, svc, generator.Options{})
+	if err := os.WriteFile(filepath.Join(dir, "triggerkept_test.go"), []byte(triggerKept), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	model := read(t, dir, "trigger_model_trigger.go")
+	for _, want := range []string{"OtherKeys map[string]any `json:\"-\" pandorest:\"extra\"`", "return client.MarshalExtra(plain(m), m.OtherKeys)", "m.OtherKeys, err = client.UnmarshalExtra(data, (*plain)(m))"} {
+		if !strings.Contains(model, want) {
+			t.Errorf("the record lacks %s:\n%s", want, model)
+		}
+	}
+	if src := read(t, dir, "trigger_model_capabilities.go"); strings.Contains(src, "MarshalJSON") {
+		t.Errorf("a record of named fields alone keeps extra keys:\n%s", src)
+	}
+
+	dir = generateInModule(t, svc, generator.Options{Grouped: true, ImportPath: "github.com/katbyte/pandorest/generator/testdata/mini"})
+	goTool(t, dir+"/...", "vet")
+	goTool(t, dir+"/...", "test")
+}
+
 // A kind of id is a named type in ids.go, carried by path parameters, fields
 // and options, formatted by the method on a path the document types as text,
 // sent joined where the service takes several in one parameter; the

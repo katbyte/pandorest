@@ -97,6 +97,12 @@ func Validate(svc *Service) error {
 		for _, f := range m.Fields {
 			check(name+"."+f.Name, f.Type)
 		}
+		if m.ExtraKeys && slices.ContainsFunc(m.Fields, func(f Field) bool { return f.Name == "Extra" }) && slices.ContainsFunc(m.Fields, func(f Field) bool { return f.Name == "OtherKeys" }) {
+			problems = append(problems, name+": keeps extra keys and has fields called both Extra and OtherKeys, so they have nowhere to go")
+		}
+		if m.ExtraKeys && len(m.Fields) == 0 {
+			problems = append(problems, name+": keeps extra keys and has no fields, which is a map")
+		}
 	}
 	if len(problems) > 0 {
 		slices.Sort(problems)

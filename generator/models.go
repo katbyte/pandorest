@@ -2,6 +2,7 @@ package generator
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/katbyte/pandorest/definitions"
@@ -67,11 +68,43 @@ func (g *gen) modelFile(m *definitions.Model) string {
 			b.WriteString(comment("\t", f.Description))
 			fmt.Fprintf(&b, "\t%s %s `json:%q`\n", f.Name, g.fieldType(m, f), g.fieldTag(m, f))
 		}
+		if m.ExtraKeys {
+			fmt.Fprintf(&b, "\n\t// %s holds the keys the record has beyond the fields above, read and written with the rest; a key a field has is the\n", extraField(m))
+			b.WriteString("\t// field's. A number read is a json.Number, so it is written back as it came.\n")
+			fmt.Fprintf(&b, "\t%s map[string]any `json:\"-\" pandorest:\"extra\"`\n", extraField(m))
+		}
 		b.WriteString("}\n")
+		b.WriteString(extraMethods(m))
 		b.WriteString(g.accessors(m))
 	}
 
 	return g.fileHeader(b.String())
+}
+
+// extraField is the field a record keeps its other keys in: Extra, or OtherKeys where the document has a field called Extra.
+func extraField(m *definitions.Model) string {
+	if slices.ContainsFunc(m.Fields, func(f definitions.Field) bool { return f.Name == "Extra" }) {
+		return "OtherKeys"
+	}
+
+	return "Extra"
+}
+
+// extraMethods read and write a record that keeps keys beyond its fields, through a copy of its type with no methods, so the
+// fields are read and written as any record's are.
+func extraMethods(m *definitions.Model) string {
+	if !m.ExtraKeys {
+		return ""
+	}
+	extra := extraField(m)
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n// MarshalJSON writes the record's fields and its %s keys.\n", extra)
+	fmt.Fprintf(&b, "func (m %s) MarshalJSON() ([]byte, error) {\n\ttype plain %s\n\n\treturn client.MarshalExtra(plain(m), m.%s)\n}\n", m.Name, m.Name, extra)
+	fmt.Fprintf(&b, "\n// UnmarshalJSON reads the record's fields, and the keys no field has into %s.\n", extra)
+	fmt.Fprintf(&b, "func (m *%s) UnmarshalJSON(data []byte) (err error) {\n\ttype plain %s\n\tm.%s, err = client.UnmarshalExtra(data, (*plain)(m))\n\n\treturn err\n}\n", m.Name, m.Name, extra)
+
+	return b.String()
 }
 
 // quotedWords is each word as a Go string literal.

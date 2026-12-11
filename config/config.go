@@ -323,6 +323,10 @@ type Service struct {
 	// client.Nullable, which tells left out, null and a value apart, so a server that clears a value on null (Home Assistant) can be
 	// sent one. It takes the place of KeepNull on those fields. Without it such a field is held as any other and null cannot be sent.
 	SendNull bool
+	// ExtraKeys keeps the keys a record has beyond its named fields, where the document says it takes others (both properties and
+	// additionalProperties): the record gets an Extra map, read and written with the rest (a Home Assistant device trigger's type and
+	// subtype, which each integration adds). Without it such a record holds its named fields alone and the rest are dropped.
+	ExtraKeys bool
 	// Dates and Days say how the server writes a date-time and a date,
 	// which the document declares but never spells out. Set, every such
 	// field, option and path parameter is the package's Time or Day, a

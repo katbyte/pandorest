@@ -270,7 +270,7 @@ func TestDiffNotBreaking(t *testing.T) {
 // What a service's own options change is reported too: a list that starts
 // paging by page number breaks every caller of its options, and a model that
 // starts being written whole, or a field that starts being required, changes
-// what is sent and no caller's code.
+// what is sent and no caller's code. A record that starts keeping extra keys gains a field; one that stops loses it, which breaks.
 func TestDiffServiceOptions(t *testing.T) {
 	t.Parallel()
 
@@ -278,6 +278,7 @@ func TestDiffServiceOptions(t *testing.T) {
 	newer.Groups[0].Operations[0].Pageable.ByPage = true
 	newer.Groups[0].Models[0].WrittenWhole = true
 	newer.Groups[0].Models[0].Fields[0].Required = true
+	newer.Groups[0].Models[0].ExtraKeys = true
 
 	r := Diff(base(), newer)
 	got := r.String()
@@ -287,10 +288,16 @@ func TestDiffServiceOptions(t *testing.T) {
 		"    ~ pages by page number false -> true [breaking]",
 		"~ model Item",
 		"    ~ written whole false -> true\n",
+		"    ~ extra keys false -> true\n",
 		"    ~ field Id: required false -> true\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("report lacks %q:\n%s", want, got)
 		}
+	}
+
+	back := Diff(newer, base())
+	if !strings.Contains(back.String(), "    ~ extra keys true -> false [breaking]") {
+		t.Errorf("a record that stops keeping extra keys is not a breaking change:\n%s", back.String())
 	}
 }

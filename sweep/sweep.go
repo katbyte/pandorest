@@ -1137,6 +1137,11 @@ func dropped(sent any, model reflect.Value, at string) []string {
 				carried = append(carried, k)
 				i, ok := fields[strings.ToLower(k)]
 				if !ok {
+					// a key no field has, which a record that keeps them holds in its Extra
+					if extra := extraIndex(model.Type()); extra >= 0 && model.Field(extra).MapIndex(reflect.ValueOf(k)).IsValid() {
+						kept = append(kept, k)
+					}
+
 					continue
 				}
 				kept = append(kept, k)
@@ -1183,9 +1188,24 @@ var (
 )
 
 // heldWhole reports whether a type reads its JSON itself (a union holding the record as it came, a secret behind a placeholder,
-// a date), so what it holds is not the sweep's to judge field by field.
+// a date), so what it holds is not the sweep's to judge field by field. A record that keeps keys beyond its fields reads itself
+// only to keep them, and is judged as any record.
 func heldWhole(t reflect.Type) bool {
-	return t == rawMessage || t.Implements(unmarshaler) || reflect.PointerTo(t).Implements(unmarshaler)
+	return t == rawMessage || extraIndex(t) < 0 && (t.Implements(unmarshaler) || reflect.PointerTo(t).Implements(unmarshaler))
+}
+
+// extraIndex is the field a generated record keeps its keys beyond its fields in (Extra), or -1 for a type with none.
+func extraIndex(t reflect.Type) int {
+	if t.Kind() != reflect.Struct {
+		return -1
+	}
+	for i := range t.NumField() {
+		if t.Field(i).Tag.Get("pandorest") == "extra" {
+			return i
+		}
+	}
+
+	return -1
 }
 
 // inside is the type a field that may be null holds (the T of a client.Nullable[T]), which the sweep judges in the field's place.
@@ -1226,7 +1246,11 @@ func undeclared(t reflect.Type, sent any, seen map[string]bool) {
 		for key, child := range object {
 			i, ok := fields[strings.ToLower(key)]
 			if !ok {
-				seen[t.Name()+"."+key] = true
+				// a record that keeps the keys it has no field for has declared every one
+				if extraIndex(t) < 0 {
+					seen[t.Name()+"."+key] = true
+				}
+
 				continue
 			}
 			undeclared(t.Field(i).Type, child, seen)

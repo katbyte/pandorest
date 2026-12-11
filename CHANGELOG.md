@@ -1,3 +1,7 @@
+## v0.14.2 (2026-12-11)
+
+- **A record can keep keys beyond its named fields.** `ExtraKeys` turns it on, for a record like a device trigger whose `type` each integration adds.
+
 ## v0.14.1 (2026-12-11)
 
 - **An indented JSON-RPC document folds a record written twice into one.** It used to come out as `Device` and `Device2`.

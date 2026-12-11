@@ -269,6 +269,9 @@ type Model struct {
 	// rather than left out: the server reads a field left out as null,
 	// which is not the value that was read, and not a value it will save.
 	WrittenWhole bool `json:"WrittenWhole,omitempty"`
+	// ExtraKeys marks a record that takes keys beyond its fields, for a service whose config sets ExtraKeys: the generated type
+	// keeps them in an Extra map, read and written with the rest.
+	ExtraKeys bool `json:"ExtraKeys,omitempty"`
 }
 
 // OwnItem is what a named type's name may say in place of the field's own type, or a list's element, as the package names it

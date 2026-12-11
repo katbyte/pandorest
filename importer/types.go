@@ -251,6 +251,9 @@ func (im *importer) objectModel(name, schemaName string, s *openapi.Schema) defi
 			Required:    im.cfg.SendRequired && slices.Contains(s.Required, prop),
 		})
 	}
+	if _, others := s.Additional(); others && im.cfg.ExtraKeys && len(m.Fields) > 0 {
+		m.ExtraKeys = true
+	}
 
 	return m
 }
