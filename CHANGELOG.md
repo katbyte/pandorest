@@ -1,14 +1,13 @@
 ## v0.14.0 (2026-12-10)
 
-- **A field can be sent as null.** With `SendNull` set, a field the document says may be null is a `client.Nullable` in the records a request sends: left out, null or a value. Some servers clear a value only that way. Off by default, so nothing moves for a service that does not ask.
-- **A JSON-RPC server can name its methods its own way.** `MethodSeparator` takes the slash in `config/entity_registry/list`, and `Ungrouped` names the group for methods that have none, so no made-up group is in the generated names.
-- **A group named `http`, `json`, `url` or `httptest` is refused at generation.** It used to make a client that did not compile; name the package in `Packages`.
-- **The sweep takes a refused call's case by itself.** A call whose case expects a refusal no longer needs its arguments given.
-- **`KeepNull` takes a number in a record a request sends.** A 0 that means something, like an elevation at sea level, can now go out whether or not the document says the field may be null.
-- **Dates written as seconds with a fraction.** `UndeclaredUnixDates` takes the unit `fractional seconds` for a number like `1796786040.123456`, held as `UnixFloat`.
-- **A path parameter can take the rest of the path.** One the document marks `"x-rest-of-path": true` keeps its slashes, where they used to go out as `%2F` and the server answered 404.
-- **`KeepNull` takes a list.** Its items are held by pointer, so a null among them, as in `["homeassistant", null]`, is sent and read as one.
-- **A reader of Python source, as package `python`.** For a server whose only full account of its API is its code. truenas-mcp and home-assistant-mcp each kept a copy; this is the two merged.
+- **A field can be sent as null.** `SendNull` turns it on, for a server that clears a value only that way.
+- **A JSON-RPC server's method names are kept as it writes them.** `MethodSeparator` takes a slash, and `Ungrouped` names the group for methods with none.
+- **A path parameter can keep its slashes.** Mark it `"x-rest-of-path": true`.
+- **A list can hold a null, and a sent number a 0.** Name the field in `KeepNull`.
+- **Dates written as seconds with a fraction are read.** The unit is `fractional seconds`.
+- **Package `python` reads a server's Python source.** For a server with no document of its API.
+- **A group named `http`, `json`, `url` or `httptest` is refused.** It made a client that did not compile.
+- **A sweep case that expects a refusal needs no arguments.**
 
 ## v0.13.3 (2026-10-20)
 
