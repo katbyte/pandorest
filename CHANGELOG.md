@@ -1,4 +1,4 @@
-## v0.14.0 (2026-12-10)
+## v0.14.0 (2026-12-11)
 
 - **A field can be sent as null.** `SendNull` turns it on, for a server that clears a value only that way.
 - **A JSON-RPC server's method names are kept as it writes them.** `MethodSeparator` takes a slash, and `Ungrouped` names the group for methods with none.
