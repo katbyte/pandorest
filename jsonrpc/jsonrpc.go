@@ -887,6 +887,17 @@ func stringEnum(values []json.RawMessage) (strs []json.RawMessage, nullable bool
 	return strs, nullable
 }
 
+// compacted is a piece of the document as written with the spaces between its parts taken out, so that the same piece indented to two
+// depths is the same text.
+func compacted(raw json.RawMessage) []byte {
+	var out bytes.Buffer
+	if err := json.Compact(&out, raw); err != nil {
+		return bytes.TrimSpace(raw)
+	}
+
+	return out.Bytes()
+}
+
 // shape is a schema's structure as text, the same for two records of one shape whatever they are titled or described: the
 // type, format, values, properties, items and choices, down to the last.
 func shape(s *schema) string {
@@ -904,10 +915,10 @@ func shape(s *schema) string {
 		if len(s.Enum) > 0 || len(s.Const) > 0 {
 			b.WriteString("e[")
 			for _, v := range s.Enum {
-				b.Write(bytes.TrimSpace(v))
+				b.Write(compacted(v))
 				b.WriteByte(',')
 			}
-			b.Write(bytes.TrimSpace(s.Const))
+			b.Write(compacted(s.Const))
 			b.WriteByte(']')
 		}
 		if len(s.Properties) > 0 {
@@ -927,7 +938,7 @@ func shape(s *schema) string {
 			if item := itemSchema(s); item != nil {
 				walk(item)
 			} else {
-				b.Write(bytes.TrimSpace(s.Items))
+				b.Write(compacted(s.Items))
 			}
 			b.WriteByte(']')
 		}
@@ -935,7 +946,7 @@ func shape(s *schema) string {
 			b.WriteString("t")
 		}
 		// additionalProperties false says nothing of the type either; a schema there, or true, does
-		if raw := bytes.TrimSpace(s.AdditionalProperties); len(raw) > 0 && !bytes.Equal(raw, []byte("false")) {
+		if raw := compacted(s.AdditionalProperties); len(raw) > 0 && !bytes.Equal(raw, []byte("false")) {
 			b.WriteString("a[")
 			b.Write(raw)
 			b.WriteByte(']')

@@ -396,29 +396,7 @@ func SortedKeys[V any](m map[string]V) []string {
 // A list adds nothing to the path: its items sit where it does. It covers the component schemas,
 // each operation's parameters, request body and answers, and everything nested in them.
 func (s *Spec) EachSchema(fn func(where, path string, schema *Schema)) {
-	var walk func(where, path string, schema *Schema)
-	walk = func(where, path string, schema *Schema) {
-		if schema == nil {
-			return
-		}
-		fn(where, path, schema)
-		for _, name := range SortedKeys(schema.Properties) {
-			walk(where, PathJoin(path, name), schema.Properties[name])
-		}
-		walk(where, path, schema.Items)
-		for _, list := range [][]*Schema{schema.AllOf, schema.OneOf, schema.AnyOf} {
-			for _, nested := range list {
-				walk(where, path, nested)
-			}
-		}
-		if additional, ok := schema.Additional(); ok {
-			// the value schema is decoded fresh each time, so what fn changed is written back
-			walk(where, path, additional)
-			if raw, err := json.Marshal(additional); err == nil && string(raw) != "{}" {
-				schema.AdditionalProperties = raw
-			}
-		}
-	}
+	walk := func(where, path string, schema *Schema) { eachSchema(where, path, schema, fn) }
 	for _, name := range SortedKeys(s.Components.Schemas) {
 		walk(name, "", s.Components.Schemas[name])
 	}
@@ -442,6 +420,51 @@ func (s *Spec) EachSchema(fn func(where, path string, schema *Schema)) {
 					walk(where, "", op.Responses[status].Content[mediaType].Schema)
 				}
 			}
+		}
+	}
+}
+
+// EachCallSchema calls fn as EachSchema does, for the schemas EachSchema does not reach: what each JSON-RPC method takes and answers,
+// where is "CALL pool.query".
+func (s *Spec) EachCallSchema(fn func(where, path string, schema *Schema)) {
+	for _, path := range SortedKeys(s.Paths) {
+		op := s.Paths[path].Call
+		if op == nil {
+			continue
+		}
+		where := MethodCall + " " + path
+		for _, p := range op.Parameters {
+			eachSchema(where, p.Name, p.Schema, fn)
+		}
+		for _, status := range SortedKeys(op.Responses) {
+			for _, mediaType := range SortedKeys(op.Responses[status].Content) {
+				eachSchema(where, "", op.Responses[status].Content[mediaType].Schema, fn)
+			}
+		}
+	}
+}
+
+// eachSchema calls fn for a schema and everything nested in it, as EachSchema says.
+func eachSchema(where, path string, schema *Schema, fn func(where, path string, schema *Schema)) {
+	if schema == nil {
+		return
+	}
+	fn(where, path, schema)
+
+	for _, name := range SortedKeys(schema.Properties) {
+		eachSchema(where, PathJoin(path, name), schema.Properties[name], fn)
+	}
+	eachSchema(where, path, schema.Items, fn)
+	for _, list := range [][]*Schema{schema.AllOf, schema.OneOf, schema.AnyOf} {
+		for _, nested := range list {
+			eachSchema(where, path, nested, fn)
+		}
+	}
+	if additional, ok := schema.Additional(); ok {
+		// the value schema is decoded fresh each time, so what fn changed is written back
+		eachSchema(where, path, additional, fn)
+		if raw, err := json.Marshal(additional); err == nil && string(raw) != "{}" {
+			schema.AdditionalProperties = raw
 		}
 	}
 }

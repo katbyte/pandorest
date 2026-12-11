@@ -1,3 +1,8 @@
+## v0.14.1 (2026-12-11)
+
+- **An indented JSON-RPC document folds a record written twice into one.** It used to come out as `Device` and `Device2`.
+- **`OneRecord` no longer leaves an empty record behind.** A record it merges away is dropped, and its uses point at the one kept.
+
 ## v0.14.0 (2026-12-11)
 
 - **A field can be sent as null.** `SendNull` turns it on, for a server that clears a value only that way.

@@ -395,6 +395,37 @@ func TestEnumValues(t *testing.T) {
 	}
 }
 
+// A place that is a whole component schema is dropped once it is one record with the rest, and what referred to it, a call's answer
+// included, refers to the one. It used to stay as a name for the one, which generated as an empty record.
+func TestOneRecordOfComponents(t *testing.T) {
+	t.Parallel()
+
+	const doc = `{"openapi": "3.0.1", "info": {"title": "Bare", "version": "1"}, "paths": {
+    "/areas": {"get": {"operationId": "GetAreas", "responses": {"200": {"content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/AreaListItem"}}}}}}}},
+    "area.create": {"x-call": {"operationId": "area.create", "x-call": {"method": "area.create"}, "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/AreaCreateResult"}}}}}}}},
+  "components": {"schemas": {
+    "AreaListItem": {"type": "object", "properties": {"name": {"type": "string"}}},
+    "AreaCreateResult": {"type": "object", "properties": {"name": {"type": "string"}}},
+    "Floor": {"type": "object", "properties": {"areas": {"type": "object", "additionalProperties": {"$ref": "#/components/schemas/AreaCreateResult"}}}}}}}`
+	spec, err := openapi.Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := workarounds.OneRecord(workarounds.About{Name: "bare-area", Service: "bare", Bug: "an area is declared twice"}, map[string][]string{"Area": {"AreaListItem", "AreaCreateResult"}})
+	if err := w.Apply(spec); err != nil {
+		t.Fatal(err)
+	}
+
+	if names := openapi.SortedKeys(spec.Components.Schemas); !slices.Equal(names, []string{"Area", "Floor"}) {
+		t.Errorf("the schemas are %v, want Area and Floor", names)
+	}
+	listed := spec.Paths["/areas"].Get.Responses["200"].Content["application/json"].Schema.Items
+	created := spec.Paths["area.create"].Call.Responses["200"].Content["application/json"].Schema
+	if listed.RefName() != "Area" || created.RefName() != "Area" || !strings.Contains(string(spec.Components.Schemas["Floor"].Properties["areas"].AdditionalProperties), "schemas/Area\"") {
+		t.Errorf("the uses refer to %q, %q and %s", listed.RefName(), created.RefName(), spec.Components.Schemas["Floor"].Properties["areas"].AdditionalProperties)
+	}
+}
+
 // A record declared inline in several places becomes one component schema every place refers to; a place that matches nothing, a
 // record that differs, a name the document has, and a lone place are refused.
 func TestOneRecord(t *testing.T) {

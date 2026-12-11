@@ -226,6 +226,48 @@ func TestParseWith(t *testing.T) {
 	}
 }
 
+// A record written out twice is one record however far in each copy is indented: a list's item sits deeper than an answer, and the spaces
+// before its lines are no part of what it holds.
+func TestParseIndented(t *testing.T) {
+	t.Parallel()
+
+	const doc = `{
+  "device.get": {"accepts": [], "returns": [
+    {
+      "title": "Device", "type": "object",
+      "properties": {
+        "labels": {"type": "array", "items": {
+          "type": "string"
+        }},
+        "extra": {"type": "object", "additionalProperties": {
+          "type": "integer"
+        }}
+      }
+    }
+  ]},
+  "device.list": {"accepts": [], "returns": [
+    {"type": "array", "items": {
+          "title": "Device", "type": "object",
+          "properties": {
+            "labels": {"type": "array", "items": {
+              "type": "string"
+            }},
+            "extra": {"type": "object", "additionalProperties": {
+              "type": "integer"
+            }}
+          }
+    }}
+  ]}
+}`
+	spec, notes, err := jsonrpc.Parse([]byte(doc), "T", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.Components.Schemas["Device"] == nil || len(spec.Components.Schemas) != 1 {
+		t.Errorf("the schemas are %v, want Device alone; the notes: %v", openapi.SortedKeys(spec.Components.Schemas), notes)
+	}
+}
+
 func TestParseRefuses(t *testing.T) {
 	t.Parallel()
 
