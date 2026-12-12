@@ -172,6 +172,9 @@ type Service struct {
 	// a group of its own.
 	MethodSeparator string
 	Ungrouped       string
+	// IgnoreSpacing, for a JSON-RPC service, folds two records that differ only in how the document spaces them into one: Home
+	// Assistant's list writes one record at two depths of indent. Without it they are two, the second numbered (Device2).
+	IgnoreSpacing bool
 	// ReadRole, for a JSON-RPC service, names the role a method must allow for it to count as a read, which the sweep's read-only
 	// run and a caller that changes nothing go by (TrueNAS's READONLY_ADMIN); Reads names the methods that are reads without the
 	// role, and NotReads those that carry it and are not, each by the method's name as the server takes it. A name in either
@@ -183,6 +186,14 @@ type Service struct {
 	// for one of (As<Member>) and tells apart by the field the records name themselves by where the document says which;
 	// without it such a value is raw JSON for the caller to decode.
 	TypedUnions bool
+	// MixedUnions does the same for a value that is one of several kinds where one or more is a plain value: text, a number, true
+	// or false, a list or a map, beside any records (a manifest's zeroconf entry is text or a record). Each kind is told apart by
+	// how the value is written, so two of one kind other than records keep it raw. Without it such a value is raw JSON, or any for
+	// a JSON-RPC service.
+	MixedUnions bool
+	// Tuples reads a list of set length whose items are each of their own type (prefixItems) into a record, one field per item,
+	// named by the item's title in a JSON-RPC list and Item1, Item2 otherwise. Without it such a list is a list of anything.
+	Tuples bool
 	// Naming picks how method names are built.
 	Naming Naming
 	// TagSuffix is trimmed from tag names to make group names ("Service"

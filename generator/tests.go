@@ -661,6 +661,14 @@ func (g *gen) sampleJSON(t definitions.TypeRef) string {
 			b, _ := json.Marshal(c.Values[0].Value)
 			return string(b)
 		}
+		if m := g.models[t.ReferenceName]; m != nil && m.Tuple {
+			items := make([]string, 0, len(m.Fields))
+			for _, f := range m.Fields {
+				items = append(items, g.sampleJSON(f.Type))
+			}
+
+			return "[" + strings.Join(items, ",") + "]"
+		}
 		return "{}"
 	default:
 		return "{}"

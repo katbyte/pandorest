@@ -103,6 +103,17 @@ func Validate(svc *Service) error {
 		if m.ExtraKeys && len(m.Fields) == 0 {
 			problems = append(problems, name+": keeps extra keys and has no fields, which is a map")
 		}
+		if m.Tuple && (len(m.Fields) == 0 || m.ExtraKeys) {
+			problems = append(problems, name+": is read from a list and has no fields, or keeps extra keys a list has no place for")
+		}
+		for _, member := range m.Members {
+			if (member.Model == "") == (member.Value == nil) {
+				problems = append(problems, name+": has a member that is neither a model nor a plain value, or both")
+			}
+			if member.Value != nil {
+				check(name+" member", *member.Value)
+			}
+		}
 	}
 	if len(problems) > 0 {
 		slices.Sort(problems)

@@ -755,6 +755,45 @@ func TestExtraKeys(t *testing.T) {
 	}
 }
 
+// With MixedUnions a choice between text and a record is typed, while one of two kinds of text cannot be told apart and stays raw;
+// with Tuples a list of set length is a record whose items are named where the document names them. Without them neither is.
+func TestMixedUnionsAndTuples(t *testing.T) {
+	t.Parallel()
+
+	spec, err := openapi.Parse([]byte(miniSpec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Components.Schemas["Choice"] = &openapi.Schema{OneOf: []*openapi.Schema{{Type: openapi.TypeString}, {Ref: openapi.SchemaRefPrefix + "Item"}}}
+	spec.Components.Schemas["Same"] = &openapi.Schema{OneOf: []*openapi.Schema{{Type: openapi.TypeString}, {Type: openapi.TypeString, Format: "date"}}}
+	spec.Components.Schemas["Item"].Properties["pair"] = &openapi.Schema{Type: openapi.TypeArray, PrefixItems: []*openapi.Schema{{Type: openapi.TypeString}, {Type: openapi.TypeInteger, Name: "count"}}}
+
+	cfg := miniConfig
+	svc, err := FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if models := svc.Models(); len(models["Choice"].Members) > 0 || models["ItemPair"] != nil {
+		t.Errorf("without the switches, Choice = %+v and ItemPair = %+v", models["Choice"], models["ItemPair"])
+	}
+
+	cfg.MixedUnions, cfg.Tuples = true, true
+	if svc, err = FromSpec(cfg, spec, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	models := svc.Models()
+	if got := models["Choice"].Members; len(got) != 2 || got[0].Value == nil || got[0].Value.Type != definitions.String || got[1].Model != "Item" {
+		t.Errorf("Choice members = %+v", got)
+	}
+	if got := models["Same"].Members; len(got) != 0 {
+		t.Errorf("a choice of two kinds of text is typed: %+v", got)
+	}
+	pair := models["ItemPair"]
+	if pair == nil || !pair.Tuple || len(pair.Fields) != 2 || pair.Fields[0].Name != "Item1" || pair.Fields[1].Name != "Count" || pair.Fields[1].Type.Type != definitions.Integer {
+		t.Errorf("ItemPair = %+v", pair)
+	}
+}
+
 // The fields the service config names in KeepNull are kept apart from their
 // zero, and nothing else is; a name that is neither a string nor a nullable
 // number fails the import, so a stale entry is noticed rather than keeping

@@ -68,6 +68,10 @@ A method whose answer is a file, or that takes files beside its arguments, needs
 
 A server that shows a secret only to some callers sends the rest a placeholder, `********`, in its place whatever the field's type, so a number or a record arrives as text and the whole answer fails to read. A field the `NamedTypes` workaround holds as `client.Secret[T]` reads either: `Value` is the value and `Hidden` says the placeholder came. Written back, a hidden value goes out as the placeholder it came as. Printed, by itself or inside a record, it shows `***`, so a record logged by mistake gives nothing away.
 
+## A value of the wrong kind
+
+One value the model types wrongly (a record where it has text) fails the whole answer. A client made with `client.WithMisfits(report)` reads the answer without that value instead and tells `report` which places it left out, to log. A JSON-RPC connection does the same by decoding with `client.ReadWhatFits(data, into)` in place of `json.Unmarshal`. Leave both off in a sweep, so the model gets fixed.
+
 ## A field sent as null
 
 A server that clears a value when it is sent null needs a field that can say so. A service that sets `SendNull` holds such fields as `client.Nullable[T]`: the zero is left out, `client.Null[T]()` is null and `client.NullableOf(v)` is a value, its zero included. Read back, `Get()` hands over the value and whether there is one, `Value()` the value or the zero, and `IsNull()` says the server sent null.

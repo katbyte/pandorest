@@ -49,3 +49,12 @@ sweep.Sweep{
 ```
 
 `MissingIDs` gives, per kind of id, a value of the right shape nothing has, the GET to probe it through, and what the server should answer: a status such as `"404"`, or `"nothing"` for a success with nothing in it. The run fails when the answer is anything else, so a server that starts answering a missing id differently fails CI rather than changing a line in the log, and notes what it was: `a missing ItemID answers HTTP 404 (GET /Items/{id})`. Without `Operation` the probe goes through the first GET whose path takes the kind, which may be an odd route; without `Want` it only notes.
+
+## Surveying a real server
+
+`Survey(ctx, skip)` calls every read once against a real server, read-only, with no test, fixtures or cases. It returns what each read came to: values of the wrong kind, places the model drops, keys not typed yet, reads refused or answering nothing, and reads not called. Nothing it finds is a failure, and its `String` is a report to read. Name in `skip` any read not to call there.
+
+```go
+survey, err := sweep.Sweep{Definitions: defs, Client: ha}.Survey(ctx, map[string]string{"GetCameraStream": "never ends"})
+fmt.Println(survey)
+```

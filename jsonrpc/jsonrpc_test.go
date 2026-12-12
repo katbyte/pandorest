@@ -226,8 +226,8 @@ func TestParseWith(t *testing.T) {
 	}
 }
 
-// A record written out twice is one record however far in each copy is indented: a list's item sits deeper than an answer, and the spaces
-// before its lines are no part of what it holds.
+// With IgnoreSpacing a record written out twice is one record however far in each copy is indented: a list's item sits deeper than an
+// answer, and the spaces before its lines are no part of what it holds. Without it the copies are two, as they always were.
 func TestParseIndented(t *testing.T) {
 	t.Parallel()
 
@@ -259,12 +259,19 @@ func TestParseIndented(t *testing.T) {
     }}
   ]}
 }`
-	spec, notes, err := jsonrpc.Parse([]byte(doc), "T", "1")
+	spec, notes, err := jsonrpc.ParseWith([]byte(doc), "T", "1", jsonrpc.Options{IgnoreSpacing: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if spec.Components.Schemas["Device"] == nil || len(spec.Components.Schemas) != 1 {
 		t.Errorf("the schemas are %v, want Device alone; the notes: %v", openapi.SortedKeys(spec.Components.Schemas), notes)
+	}
+
+	if spec, _, err = jsonrpc.Parse([]byte(doc), "T", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := openapi.SortedKeys(spec.Components.Schemas); !slices.Equal(got, []string{"Device", "Device2"}) {
+		t.Errorf("without IgnoreSpacing the schemas are %v, want Device and Device2", got)
 	}
 }
 

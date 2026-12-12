@@ -58,6 +58,12 @@ func (c poolClient) Odd(ctx context.Context) (result poolList, err error) {
 	return result, err
 }
 
+func (c poolClient) Wrong(ctx context.Context) (result poolList, err error) {
+	err = c.Caller.Call(ctx, "pool.wrong", nil, &result.Answer)
+
+	return result, err
+}
+
 func (c poolClient) Create(ctx context.Context, data pool) (result poolOne, err error) {
 	err = c.Caller.Call(ctx, "pool.create", client.CallParams(1, data), &result.Answer)
 
@@ -87,6 +93,8 @@ func (n *nas) Call(_ context.Context, method string, params []any, into any) err
 		return &client.CallError{Method: method, Code: -32001, Errno: 13, ErrName: "EACCES", Reason: "Not authorized"}
 	case method == "pool.odd":
 		body = `{"name": "not a list"}`
+	case method == "pool.wrong":
+		body = `[{"name": "tank", "size": "seven"}]`
 	default:
 		return errors.New("no such method")
 	}

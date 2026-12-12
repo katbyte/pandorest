@@ -296,6 +296,12 @@ func TestDiffServiceOptions(t *testing.T) {
 		}
 	}
 
+	listed := base()
+	listed.Groups[0].Models[0].Tuple = true
+	if r := Diff(base(), listed); !strings.Contains(r.String(), "    ~ read from a list false -> true [breaking]") {
+		t.Errorf("a record read from a list is not a breaking change:\n%s", r.String())
+	}
+
 	back := Diff(newer, base())
 	if !strings.Contains(back.String(), "    ~ extra keys true -> false [breaking]") {
 		t.Errorf("a record that stops keeping extra keys is not a breaking change:\n%s", back.String())

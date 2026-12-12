@@ -36,8 +36,8 @@ func TestNullableField(t *testing.T) {
 	if got := dropped(sent, reflect.ValueOf(model), "the answer"); len(got) != 0 {
 		t.Errorf("dropped = %v, want nothing", got)
 	}
-	seen := map[string]bool{}
-	undeclared(reflect.TypeFor[entity](), sent, seen)
+	seen := map[string]string{}
+	undeclared(reflect.TypeFor[entity](), sent, "", seen)
 	if got, want := slices.Sorted(maps.Keys(seen)), []string{"area.colour", "area.floor"}; !slices.Equal(got, want) {
 		t.Errorf("undeclared = %v, want %v", got, want)
 	}

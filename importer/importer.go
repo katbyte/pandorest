@@ -44,7 +44,7 @@ func LoadDocument(cfg config.Service, log func(string)) (*openapi.Spec, error) {
 	if cfg.Document != config.JSONRPCDocument {
 		return openapi.Load(cfg.Path(cfg.Spec))
 	}
-	spec, notes, err := jsonrpc.LoadWith(cfg.Path(cfg.Spec), cfg.Name, cfg.Version, jsonrpc.Options{Separator: cfg.MethodSeparator, Ungrouped: cfg.Ungrouped})
+	spec, notes, err := jsonrpc.LoadWith(cfg.Path(cfg.Spec), cfg.Name, cfg.Version, jsonrpc.Options{Separator: cfg.MethodSeparator, Ungrouped: cfg.Ungrouped, MixedUnions: cfg.MixedUnions, Tuples: cfg.Tuples, IgnoreSpacing: cfg.IgnoreSpacing})
 	if err != nil {
 		return nil, err
 	}

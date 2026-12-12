@@ -1252,6 +1252,134 @@ func TestExtraKeys(t *testing.T) {
 	goTool(t, dir+"/...", "test")
 }
 
+// manifestMethods is a service whose manifest holds choices between a plain value and a record, and a list of pairs.
+const manifestMethods = `{
+  "manifest.get": {"description": "An integration's manifest.", "roles": [], "accepts": [],
+    "returns": [{"title": "Manifest", "type": "object", "_name_": "result", "_required_": true, "properties": {
+        "zeroconf": {"type": "array", "_name_": "zeroconf", "items": {"anyOf": [{"type": "string"},
+          {"title": "ZeroconfEntry", "type": "object", "properties": {"type": {"type": "string"}, "name": {"type": "string"}}}]}},
+        "lorawan": {"type": "array", "_name_": "lorawan", "items": {"type": "array", "prefixItems": [{"title": "network", "type": "string"},
+          {"title": "id", "anyOf": [{"type": "integer"}, {"type": "string"}]}]}},
+        "step": {"_name_": "step", "anyOf": [{"type": "number"}, {"type": "string", "const": "any"}]},
+        "domain": {"_name_": "domain", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+        "entity_id": {"_name_": "entity_id", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}}}]},
+  "manifest.pairs": {"description": "Every network an integration joins.", "roles": [], "accepts": [],
+    "returns": [{"type": "array", "_name_": "result", "_required_": true, "items": {"type": "array", "prefixItems": [{"type": "string"}, {"type": "integer"}]}}]}
+}`
+
+// manifestTyped is a test written into the generated package: each choice hands over the kind it holds, and the manifest is sent
+// back as it came.
+const manifestTyped = `package manifests
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestManifestTyped(t *testing.T) {
+	t.Parallel()
+
+	in := "{\"domain\":[\"light\",\"switch\"],\"entity_id\":[\"light.a\"],\"lorawan\":[[\"chirpstack\",744],[\"tts\",\"sensecap\"]],\"step\":\"any\",\"zeroconf\":[\"_hue._tcp.local.\",{\"type\":\"_x._tcp.local.\",\"name\":\"x*\"}]}"
+	var got Manifest
+	if err := json.Unmarshal([]byte(in), &got); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := got.Zeroconf[0].AsString(); err != nil || s != "_hue._tcp.local." {
+		t.Errorf("AsString = %q, %v", s, err)
+	}
+	if e, err := got.Zeroconf[1].AsZeroconfEntry(); err != nil || e.Name != "x*" {
+		t.Errorf("AsZeroconfEntry = %+v, %v", e, err)
+	}
+	if _, err := got.Zeroconf[0].AsZeroconfEntry(); err == nil {
+		t.Error("text was handed over as a record")
+	}
+	if id, err := got.Lorawan[0].Id.AsInteger(); err != nil || id != 744 || got.Lorawan[0].Network != "chirpstack" {
+		t.Errorf("Lorawan[0] = %+v, %d, %v", got.Lorawan[0], id, err)
+	}
+	if id, err := got.Lorawan[1].Id.AsString(); err != nil || id != "sensecap" {
+		t.Errorf("Lorawan[1].Id.AsString = %q, %v", id, err)
+	}
+	if !got.Step.IsAny() {
+		t.Errorf("Step = %s, not any", got.Step.Raw)
+	}
+	if ids, err := got.EntityId.AsList(); err != nil || len(ids) != 1 || ids[0] != EntityID("light.a") {
+		t.Errorf("EntityId.AsList = %v, %v", ids, err)
+	}
+	if n, err := ManifestLorawanIdOfInteger(744).AsInteger(); err != nil || n != 744 || !ManifestStepAny().IsAny() {
+		t.Errorf("built a choice holding %d, %v", n, err)
+	}
+	if id, err := ManifestEntityIdOfEntityID("light.b").AsEntityID(); err != nil || id != "light.b" {
+		t.Errorf("built a choice holding %q, %v", id, err)
+	}
+	if d, err := got.Domain.AsList(); err != nil || len(d) != 2 {
+		t.Errorf("Domain.AsList = %v, %v", d, err)
+	}
+
+	sent, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sent) != in {
+		t.Errorf("sent %s, want %s", sent, in)
+	}
+}
+`
+
+// With MixedUnions a choice between a plain value and a record is a type of its own, and with Tuples a list of set length is a
+// record; the package builds, vets and passes its tests in either layout. Without them neither moves.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestMixedUnionsAndTuples(t *testing.T) {
+	spec, _, err := jsonrpc.Parse([]byte(manifestMethods), "Manifests", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Service{Name: "manifests", Package: "manifests", Naming: config.OperationIDNaming, SendRequired: true}
+	plain, err := importer.FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := generator.Render(plain, generator.Options{ClientImport: testClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src := strings.Join(strings.Fields(string(files["manifest_model_manifest.go"])), " "); !strings.Contains(src, "Lorawan [][]any") || !strings.Contains(src, "Step any") || !strings.Contains(src, "Zeroconf []any") {
+		t.Errorf("without MixedUnions and Tuples the record moved:\n%s", src)
+	}
+
+	opts := jsonrpc.Options{MixedUnions: true, Tuples: true}
+	if spec, _, err = jsonrpc.ParseWith([]byte(manifestMethods), "Manifests", "1", opts); err != nil {
+		t.Fatal(err)
+	}
+	cfg.MixedUnions, cfg.Tuples = true, true
+	cfg.IDs = []config.ID{{Name: "EntityID", Base: "string", Names: []string{"entity_id"}}}
+	svc, err := importer.FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := generateInModule(t, svc, generator.Options{})
+	if err := os.WriteFile(filepath.Join(dir, "manifesttyped_test.go"), []byte(manifestTyped), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	for file, want := range map[string]string{
+		"manifest_model_manifest.go":         "Lorawan []ManifestLorawan",
+		"manifest_model_manifeststep.go":     "func (u ManifestStep) AsNumber() (float64, error)",
+		"manifest_model_manifestlorawan.go":  "return client.UnmarshalTuple(data, &m.Network, &m.Id)",
+		"manifest_model_manifestzeroconf.go": "func (u ManifestZeroconf) AsString() (string, error)",
+	} {
+		if src := strings.Join(strings.Fields(read(t, dir, file)), " "); !strings.Contains(src, want) {
+			t.Errorf("%s lacks %s:\n%s", file, want, src)
+		}
+	}
+
+	dir = generateInModule(t, svc, generator.Options{Grouped: true, ImportPath: "github.com/katbyte/pandorest/generator/testdata/mini"})
+	goTool(t, dir+"/...", "vet")
+	goTool(t, dir+"/...", "test")
+}
+
 // A kind of id is a named type in ids.go, carried by path parameters, fields
 // and options, formatted by the method on a path the document types as text,
 // sent joined where the service takes several in one parameter; the

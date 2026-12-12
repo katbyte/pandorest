@@ -410,6 +410,8 @@ func (s Sweep) runOperation(ctx context.Context, op *definitions.Operation, cov 
 	case c.Decode && a.undecoded:
 		out.refused = true
 		out.notef("%s: does not decode, as expected: %s", op.Key(), c.Why)
+	case a.undecoded && len(a.misfits) > 0:
+		out.failf("%s answers what its model cannot decode, a value of the wrong kind at %s: %v", op.Key(), named(a.misfits), err)
 	case a.undecoded:
 		out.failf("%s answers what its model cannot decode: %v", op.Key(), err)
 	default:
@@ -620,6 +622,9 @@ func (s Sweep) callOperation(op *definitions.Operation, args []reflect.Value, co
 			a.refusal = refused.ErrName
 		}
 		a.undecoded = a.refusal == "" && c.raw != nil
+		if a.undecoded {
+			a.misfits = misfitsIn(c.raw, results[0].FieldByName("Answer"))
+		}
 
 		return a, err
 	}
@@ -780,10 +785,24 @@ type answer struct {
 	// whole, and undeclared the keys it has no field for, as Model.key
 	dropped    []string
 	undeclared []string
+	// undeclaredAt is where in the answer each undeclared key was met, the first place by name: [].description_placeholders.ip
+	undeclaredAt map[string]string
 	// unread are the dates no layout read, which the model kept as text,
 	// and unknown the enum values the document does not list
 	unread  []string
 	unknown []string
+	// misfits are the places of an answer that did not decode where a value is of the wrong kind, where they can be found
+	misfits []string
+}
+
+// misfitsIn are the places a value of the wrong kind sits in an answer the model could not read, as the field Answer holds it.
+func misfitsIn(body []byte, answer reflect.Value) []string {
+	if !answer.IsValid() || len(body) == 0 {
+		return nil
+	}
+	misfits, _ := client.ReadWhatFits(body, reflect.New(answer.Type()).Interface())
+
+	return misfits
 }
 
 // known is what a generated enum answers whether its value is listed by.
@@ -925,6 +944,10 @@ func (s Sweep) call(ctx context.Context, hangUp context.CancelFunc, op *definiti
 	if err != nil {
 		a.status = s.StatusCode(err)
 		a.undecoded = a.status == 0 && resp != nil
+		if a.undecoded && resp.Body != nil {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, maxJSON))
+			a.misfits = misfitsIn(body, results[0].FieldByName("Answer"))
+		}
 
 		return a, err
 	}
@@ -1062,9 +1085,9 @@ func judgeJSON(body []byte, model reflect.Value, cov *coverage) answer {
 	if len(a.dropped) > maxDropped {
 		a.dropped = append(a.dropped[:maxDropped], fmt.Sprintf("%d more places", len(a.dropped)-maxDropped))
 	}
-	seen := map[string]bool{}
-	undeclared(model.Type(), sent, seen)
-	a.undeclared = slices.Sorted(maps.Keys(seen))
+	seen := map[string]string{}
+	undeclared(model.Type(), sent, "", seen)
+	a.undeclared, a.undeclaredAt = slices.Sorted(maps.Keys(seen)), seen
 
 	return a
 }
@@ -1221,14 +1244,15 @@ func inside(t reflect.Type) (reflect.Type, bool) {
 	return value.Type.Out(0), true
 }
 
-// undeclared walks a decoded JSON value beside the Go type it decodes into
-// and records each object key the type has no field for, as Type.key.
-func undeclared(t reflect.Type, sent any, seen map[string]bool) {
+// undeclared walks a decoded JSON value beside the Go type it decodes into and records each object key the type has no field for, as
+// Type.key, with the place in the answer it was met at: a list's item is [] and a keyed record's entry {}, so places differing only
+// in which item or which key (an entity's id) are one.
+func undeclared(t reflect.Type, sent any, at string, seen map[string]string) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	if held, ok := inside(t); ok {
-		undeclared(held, sent, seen)
+		undeclared(held, sent, at, seen)
 
 		return
 	}
@@ -1247,13 +1271,13 @@ func undeclared(t reflect.Type, sent any, seen map[string]bool) {
 			i, ok := fields[strings.ToLower(key)]
 			if !ok {
 				// a record that keeps the keys it has no field for has declared every one
-				if extraIndex(t) < 0 {
-					seen[t.Name()+"."+key] = true
+				if place, met := t.Name()+"."+key, joinPlace(at, key); extraIndex(t) < 0 && (seen[place] == "" || met < seen[place]) {
+					seen[place] = met
 				}
 
 				continue
 			}
-			undeclared(t.Field(i).Type, child, seen)
+			undeclared(t.Field(i).Type, child, joinPlace(at, key), seen)
 		}
 	case reflect.Slice, reflect.Array:
 		list, ok := sent.([]any)
@@ -1261,7 +1285,7 @@ func undeclared(t reflect.Type, sent any, seen map[string]bool) {
 			return
 		}
 		for _, e := range list {
-			undeclared(t.Elem(), e, seen)
+			undeclared(t.Elem(), e, at+"[]", seen)
 		}
 	case reflect.Map:
 		object, ok := sent.(map[string]any)
@@ -1269,10 +1293,19 @@ func undeclared(t reflect.Type, sent any, seen map[string]bool) {
 			return
 		}
 		for _, e := range object {
-			undeclared(t.Elem(), e, seen)
+			undeclared(t.Elem(), e, at+"{}", seen)
 		}
 	default:
 	}
+}
+
+// joinPlace is a place in an answer with a key under it.
+func joinPlace(at, key string) string {
+	if at == "" {
+		return key
+	}
+
+	return at + "." + key
 }
 
 // jsonFields maps the lowercased JSON names of a struct's fields to their

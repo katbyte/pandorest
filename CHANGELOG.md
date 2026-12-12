@@ -1,6 +1,11 @@
-## v0.14.2 (2026-12-11)
+## v0.15.0 (unreleased)
 
+- **Folding records that differ only in spacing now needs `IgnoreSpacing`.** Without it, records come out as v0.14.0 wrote them.
+- **A value that is text or a record gets its own type.** `MixedUnions` turns it on; fields that were `any` change type.
+- **A pair like `["tts", 744]` reads into a record.** `Tuples` turns it on.
+- **One value of the wrong kind no longer loses the whole answer.** `client.WithMisfits` reads the rest and says where.
 - **A record can keep keys beyond its named fields.** `ExtraKeys` turns it on, for a record like a device trigger whose `type` each integration adds.
+- **The sweep can survey a real server.** `Survey` calls every read once and reports what the model misses, failing nothing.
 
 ## v0.14.1 (2026-12-11)
 

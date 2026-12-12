@@ -115,6 +115,19 @@ u, err := client.UnionOf(truenas.B2CredentialsModel{Type: "B2", Key: key})
 create.Provider = truenas.CloudSyncCredentialsCreateProvider{Union: u}
 ```
 
+With `MixedUnions`, a value that is text, a number, a list or a record is typed the same way, with a method per kind:
+
+```go
+name, err := entry.AsString()            // a manifest's zeroconf entry, as text
+match, err := entry.AsZeroconfEntry()    // or as the record
+target := FieldsTargetEntityIdOfList(ids) // a choice built from a plain value, nothing to check
+if step.IsAny() {                        // a choice whose only text is "any"
+```
+
+An id kind that names a field reaches the plain members of a choice there too.
+
+With `Tuples`, a list of set length is a record, one field per item in order, read from and written as the list: `["chirpstack", 744]` is `{Network: "chirpstack", Id: ...}`. A JSON-RPC list names the fields by each item's `title`; otherwise they are `Item1`, `Item2`.
+
 ## Generated tests
 
 Every operation gets a test against a canned server. It calls the method with a sample value for every path parameter and option, and checks the server saw the method, the escaped path, each option on the wire, the headers, and the body. The server answers the first documented status with a sample of the documented response, which must decode. Then an answer that does not decode, and a status the operation does not document, must both come back as errors. A list's `Complete` must walk its pages. For a call, a recording connection checks the method name and the arguments sent, and a refusal is passed on.
