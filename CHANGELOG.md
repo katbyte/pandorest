@@ -7,6 +7,8 @@
 - **One value of the wrong kind no longer loses the whole answer.** `client.WithMisfits` reads the rest and says where.
 - **A record can keep keys beyond its named fields.** `ExtraKeys` turns it on, for a record like a device trigger whose `type` each integration adds.
 - **The sweep can survey a real server.** `Survey` calls every read once and reports what the model misses, failing nothing.
+- **A generated paging test checks the error when it stops early.** golangci-lint 2.16 reports it as dropped.
+- **Built and tested with Go 1.27.5 and the newest modules.**
 
 ## v0.14.1 (2026-12-11)
 
