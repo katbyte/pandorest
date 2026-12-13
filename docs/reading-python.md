@@ -2,7 +2,7 @@
 
 Some servers publish no document of their API, or one that leaves things out, and the only full account is their Python source. Package `python` reads that source far enough for a repository to write its own document from it. Nothing is run, and it needs only Go.
 
-It reads classes with their bases, fields and decorators, the functions a module or class holds, and the values given to names. A function's body and anything else is stepped over, read only far enough to know where it ends. Source that is not Python as far as it is read is an error naming the line.
+It reads classes with their bases, keyword arguments, fields and decorators, the functions a module or class holds with their parameters and what they return, and the values given to names. A function's body and anything else is stepped over, read only far enough to know where it ends. Source that is not Python as far as it is read is an error naming the line.
 
 ```go
 module, err := python.Parse(src)               // a file's statements

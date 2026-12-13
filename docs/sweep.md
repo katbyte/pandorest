@@ -58,3 +58,7 @@ sweep.Sweep{
 survey, err := sweep.Sweep{Definitions: defs, Client: ha}.Survey(ctx, map[string]string{"GetCameraStream": "never ends"})
 fmt.Println(survey)
 ```
+
+## Noting what the server answers
+
+Given `Notes`, the sweep notes the shape of every answer it hears, so the import can type the answers the document leaves untyped. Save them once the run is done. It is in [Learning what a server answers](learning-answers.md).

@@ -57,6 +57,8 @@ import (
 
 	"github.com/katbyte/pandorest/client"
 	"github.com/katbyte/pandorest/definitions"
+	"github.com/katbyte/pandorest/openapi"
+	"github.com/katbyte/pandorest/shapes"
 )
 
 const (
@@ -191,6 +193,9 @@ type Sweep struct {
 	// send its first event before the sweep hangs up and counts it as an
 	// answer with nothing in it; zero is DefaultEventWait.
 	EventWait time.Duration
+	// Notes, when set, note the shape of every answer the sweep hears, whether or not its model can read it, for a service that learns its
+	// answers (config.Service's LearnAnswers): Save them to the service's AnswersPath after the run.
+	Notes *shapes.Notes
 }
 
 // Missing is a value of one kind of id that nothing on the server has, and what a missing one should get.
@@ -624,6 +629,7 @@ func (s Sweep) callOperation(op *definitions.Operation, args []reflect.Value, co
 		a.undecoded = a.refusal == "" && c.raw != nil
 		if a.undecoded {
 			a.misfits = misfitsIn(c.raw, results[0].FieldByName("Answer"))
+			s.note(op, c.raw)
 		}
 
 		return a, err
@@ -631,6 +637,7 @@ func (s Sweep) callOperation(op *definitions.Operation, args []reflect.Value, co
 	if op.Response == nil || c.raw == nil {
 		return a, nil
 	}
+	s.note(op, c.raw)
 
 	return judgeJSON(c.raw, results[0].FieldByName("Answer"), cov), nil
 }
@@ -749,7 +756,7 @@ func setValue(v reflect.Value, value any) error {
 	case reflect.Struct:
 		// a date (the package's Time or Day): decoded as the JSON string it is written as
 		if err := json.Unmarshal([]byte(strconv.Quote(s)), v.Addr().Interface()); err != nil {
-			return fmt.Errorf("cannot set %s from %q: %w", v.Type(), s, err)
+			return fmt.Errorf("cannot set %s from %q, as text sets only a date: give the case a %s itself: %w", v.Type(), s, v.Type(), err)
 		}
 	case reflect.Slice:
 		parts := strings.Split(s, ",")
@@ -947,6 +954,7 @@ func (s Sweep) call(ctx context.Context, hangUp context.CancelFunc, op *definiti
 		if a.undecoded && resp.Body != nil {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, maxJSON))
 			a.misfits = misfitsIn(body, results[0].FieldByName("Answer"))
+			s.note(op, body)
 		}
 
 		return a, err
@@ -971,11 +979,40 @@ func (s Sweep) call(ctx context.Context, hangUp context.CancelFunc, op *definiti
 	}
 	if file {
 		a.empty = len(body) == 0
+		if !a.empty && s.Notes != nil {
+			s.Notes.NoteFile(answerPlace(op))
+		}
 
 		return a, nil
 	}
+	s.note(op, body)
 
 	return judgeJSON(body, results[0].FieldByName("Answer"), cov), nil
+}
+
+// note notes the shape of an answer as it came, for a sweep given Notes. A query asked for one record or a count is not noted: its method
+// answers a list when asked plainly, and the two would merge into neither.
+func (s Sweep) note(op *definitions.Operation, answer []byte) {
+	switch {
+	case s.Notes == nil || op.Call != nil && op.Call.Form != "":
+		return
+	case op.Response != nil && op.Response.ContentType != "" && !openapi.JSONMedia(op.Response.ContentType):
+		// text the document says is text, a path or "pong", which has no shape to note
+		s.Notes.NoteFile(answerPlace(op))
+
+		return
+	}
+	s.Notes.Note(answerPlace(op), answer)
+}
+
+// answerPlace is where the answers of an operation are noted: its method's name for a JSON-RPC call, else its verb and path as the document
+// writes them.
+func answerPlace(op *definitions.Operation) string {
+	if op.Call != nil {
+		return op.Call.Method
+	}
+
+	return op.Method + " " + op.Path
 }
 
 func isEventStream(contentType string) bool {

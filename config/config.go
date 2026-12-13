@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/katbyte/pandorest/shapes"
 )
 
 // DefaultDir is the directory a service's documents and definitions live in
@@ -338,6 +340,12 @@ type Service struct {
 	// additionalProperties): the record gets an Extra map, read and written with the rest (a Home Assistant device trigger's type and
 	// subtype, which each integration adds). Without it such a record holds its named fields alone and the rest are dropped.
 	ExtraKeys bool
+	// LearnAnswers types each answer the document leaves untyped from what a real server was seen to answer, kept beside the document as
+	// <name>-answers-<version>.json, which a sweep given shapes.Notes or a live suite writes. AnswerRules say what the answers' shapes alone
+	// cannot: which records are kept by key, which places hold anything, and which records several places answer. Without it such an answer
+	// stays anything.
+	LearnAnswers bool
+	AnswerRules  shapes.Rules
 	// Dates and Days say how the server writes a date-time and a date,
 	// which the document declares but never spells out. Set, every such
 	// field, option and path parameter is the package's Time or Day, a
@@ -541,6 +549,11 @@ func (s Service) documentWord() string {
 	}
 
 	return "openapi"
+}
+
+// AnswersPath is where what a real server of one version was seen to answer is kept, for LearnAnswers.
+func (s Service) AnswersPath(version string) string {
+	return filepath.Join(cmp.Or(s.Dir, DefaultDir), s.Name+"-answers-"+version+".json")
 }
 
 // DefinitionsPath is where one version's definitions are checked in.

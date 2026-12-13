@@ -27,6 +27,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/katbyte/pandorest/openapi"
+	"github.com/katbyte/pandorest/shapes"
 )
 
 // The JSON Schema types the description uses, as it spells them.
@@ -69,6 +70,8 @@ type schema struct {
 	Const                json.RawMessage    `json:"const"`
 	Name                 string             `json:"_name_"`
 	Required             bool               `json:"_required_"`
+	// Learned marks a record typed from what a real server was seen to answer
+	Learned bool `json:"x-learned"`
 	// Discriminator, on a choice of records, names the property the records name themselves by, and maps each value of it
 	// to the record ("#/$defs/Class") it names
 	Discriminator *discriminator `json:"discriminator"`
@@ -96,6 +99,9 @@ type Options struct {
 	// IgnoreSpacing folds two records that differ only in how the document spaces them, such as one written at two depths of
 	// indent (Home Assistant's), into one; without it they are two, the second numbered.
 	IgnoreSpacing bool
+	// Answers are what a real server was seen to answer, by method, joined and borrowed as the import has them: a method whose answer the
+	// description leaves untyped answers what was seen. Without them such an answer is anything.
+	Answers shapes.File
 }
 
 // Load reads a description from a file; title and version name the server in the document's info block.
@@ -133,6 +139,9 @@ func ParseWith(data []byte, title, version string, opts Options) (*openapi.Spec,
 	}
 	if len(methods) == 0 {
 		return nil, nil, errors.New("the description names no methods")
+	}
+	if err := learn(methods, opts.Answers); err != nil {
+		return nil, nil, err
 	}
 
 	spec := &openapi.Spec{OpenAPI: "3.1.0", Paths: map[string]*openapi.PathItem{}}
@@ -622,7 +631,7 @@ func (l *loader) enum(name string, s *schema) *openapi.Schema {
 // plain turns one schema into the document's without folding it, whatever its title; owner is the name a choice among strings
 // or a record inside it is named from, or "" where it has none and stays a string or is left as it is.
 func (l *loader) plain(s *schema, owner string) *openapi.Schema {
-	out := &openapi.Schema{Description: strings.TrimSpace(s.Description), Format: s.Format}
+	out := &openapi.Schema{Description: strings.TrimSpace(s.Description), Format: s.Format, Learned: s.Learned}
 	switch {
 	case len(s.AnyOf) > 0:
 		l.anyOf(out, s.AnyOf, s.Discriminator)

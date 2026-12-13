@@ -1,6 +1,7 @@
 package generator_test
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/katbyte/pandorest/importer/workarounds"
 	"github.com/katbyte/pandorest/jsonrpc"
 	"github.com/katbyte/pandorest/openapi"
+	"github.com/katbyte/pandorest/shapes"
 )
 
 // miniSpec has one of every method shape the generator writes.
@@ -2027,5 +2029,32 @@ func TestCommands(t *testing.T) {
 	goTool(t, dir, "test")
 	if src := read(t, dir, "command/method_refreshseries.go"); !strings.Contains(src, "func (c Client) RefreshSeriesAndWait(ctx context.Context, input mini.RefreshSeriesCommand, wait time.Duration) (result mini.GetCommandByIdResponse, err error) {") {
 		t.Errorf("the grouped command method lacks AndWait:\n%s", src)
+	}
+}
+
+// A record typed from what a real server answered says so in its doc comment, rather than claim the document declares it.
+func TestLearnedRecordSaysSo(t *testing.T) {
+	t.Parallel()
+
+	answer, err := shapes.Rules{}.Of("thing/get", []byte(`{"id": "a"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, _, err := jsonrpc.ParseWith([]byte(`{"thing/get": {"accepts": [], "returns": [{"type": "object"}]}}`), "Things", "1", jsonrpc.Options{Separator: "/", Answers: shapes.File{"thing/get": answer}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := importer.FromSpec(config.Service{Name: "things", Package: "things", Naming: config.OperationIDNaming, MethodSeparator: "/"}, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := generator.Render(svc, generator.Options{ClientImport: testClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "// ThingGetResult is what a real server was seen to answer, which the document does not say.\ntype ThingGetResult struct"
+	if !slices.ContainsFunc(slices.Collect(maps.Values(files)), func(src []byte) bool { return strings.Contains(string(src), want) }) {
+		t.Error("no file says ThingGetResult was learned")
 	}
 }

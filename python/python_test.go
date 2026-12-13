@@ -85,6 +85,28 @@ func cmpOr(text, nothing, other string) string {
 	return text
 }
 
+// signature writes a function's parameters out as they were read, each marked by how it is given (pos for by position alone, kw for by name
+// alone, * and ** for what is left over), then what it returns.
+func signature(s *Stmt) string {
+	params := make([]string, 0, len(s.Params))
+	for _, p := range s.Params {
+		param := []string{"", "pos ", "kw ", "*", "**"}[p.Kind] + p.Name
+		if p.Annotation != nil {
+			param += ": " + show(p.Annotation)
+		}
+		if p.Default != nil {
+			param += " = " + show(p.Default)
+		}
+		params = append(params, param)
+	}
+	out := "(" + strings.Join(params, ", ") + ")"
+	if s.Returns != nil {
+		out += " -> " + show(s.Returns)
+	}
+
+	return out
+}
+
 // outline writes statements out a line each, with the line of the file each starts on, and what each holds indented under it.
 func outline(statements []*Stmt, indent string) []string {
 	var out []string
@@ -92,9 +114,13 @@ func outline(statements []*Stmt, indent string) []string {
 		row := fmt.Sprintf("%s%d ", indent, s.Line)
 		switch s.Kind {
 		case StmtClass:
-			row += "class " + s.Name + shown(" <- ", s.Bases)
+			keywords := make([]string, 0, len(s.Keywords))
+			for _, k := range s.Keywords {
+				keywords = append(keywords, " <- "+cmpOr(k.Name+"=", "=", "**")+show(k.Value))
+			}
+			row += "class " + s.Name + shown(" <- ", s.Bases) + strings.Join(keywords, "")
 		case StmtDef:
-			row += "def " + s.Name
+			row += "def " + s.Name + signature(s)
 		case StmtAssign:
 			row += fmt.Sprintf("%s =%d %s", cmpOr(s.Name, "", "?"), s.Targets, show(s.Value))
 		case StmtAnnotated:
@@ -263,7 +289,7 @@ finally:
 		`9 ? =1 pair`,
 		`10 Password: TypeAlias = Annotated[(Secret[str], Field(description="a password"))]`,
 		`11 Later =1 "list[Credentials]"`,
-		`14 class Credentials <- Base <- mixins.Keyed <- Generic[T]`,
+		`14 class Credentials <- Base <- mixins.Keyed <- Generic[T] <- metaclass=Meta`,
 		`  15 other`,
 		`  16 type: Literal["password"] = "password"`,
 		`  17 match: int = <0>`,
@@ -271,7 +297,7 @@ finally:
 		`  19 pass_: Annotated[(Secret[str], Field(alias="pass"))]`,
 		`  20 api_key: Secret[str] = Field(default="", alias="apiKey")`,
 		`  21 keys: list[Secret[str]] = []`,
-		`  24 def check`,
+		`  24 def check(self)`,
 		`    25 block`,
 		`      26 block`,
 		`        27 other`,
@@ -297,6 +323,53 @@ finally:
 	}
 	if got := outline(module, ""); !slices.Equal(got, want) {
 		t.Errorf("the file was read as\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A function's parameters are read with how each is given, its annotation and its default, and a class's keyword arguments beside its bases:
+// ESPHome's Device Builder declares what a command takes as the parameters of the function that runs it.
+func TestSignatures(t *testing.T) {
+	t.Parallel()
+
+	module, err := Parse(`@api_command("devices/update_config")
+async def update_config(self, *, configuration: str, content: str, expected: str | None = None, **kwargs: Any) -> None: ...
+
+def mixed(a, b=2, /, c: int = 3, *args: str, d, e=lambda x=1: x, **kw) -> tuple[str, ...]:
+    def inner(x: int) -> int: return x
+
+def generic[T](
+    first: T,
+    second: list[T] = [],
+):
+    pass
+
+class Options(TypedDict, *more, total=False, **extra):
+    def none(): pass
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{
+		`2 def update_config(self, kw configuration: str, kw content: str, kw expected: str | <None> = <None>, **kwargs: Any) -> <None> @api_command("devices/update_config")`,
+		`  2 other`,
+		`4 def mixed(pos a, pos b = <2>, c: int = <3>, *args: str, kw d, kw e = ?(x), **kw) -> tuple[(str, <>)]`,
+		`  5 def inner(x: int) -> int`,
+		`    5 other`,
+		`7 def generic(first: T, second: list[T] = [])`,
+		`  11 other`,
+		`13 class Options <- TypedDict <- total=<False> <- **extra`,
+		`  14 def none()`,
+		`    14 other`,
+	}
+	if got := outline(module, ""); !slices.Equal(got, want) {
+		t.Errorf("the file was read as\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	for _, src := range []string{"def f:\n    pass\n", "def f(1): pass\n", "def f(a b): pass\n", "def f(**): pass\n"} {
+		if _, err := Parse(src); err == nil {
+			t.Errorf("%q was read as Python", src)
+		}
 	}
 }
 
