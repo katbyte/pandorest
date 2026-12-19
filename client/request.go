@@ -358,6 +358,7 @@ func (r *Response) decode(model any) error {
 		}
 	}
 
+	presize(r.body, model)
 	if err := json.Unmarshal(r.body, model); err != nil {
 		return fmt.Errorf("%s %s: the answer is not what this client reads there (%w): %s", r.Request.Method, r.Request.URL.Path, err, r.client.redact(httpc.Preview(r.body)))
 	}
