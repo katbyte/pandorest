@@ -1,4 +1,4 @@
-## v0.15.1 (2026-12-19)
+## v0.16.0 (2026-12-19)
 
 - **A record keyed by labels with commas in them is read as a map.** Before, its generated code did not build.
 - **A long list of big records is read in far less memory.** It is counted first, so it is never regrown as it fills.
