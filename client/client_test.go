@@ -184,8 +184,8 @@ func TestNew(t *testing.T) {
 	}
 }
 
-// A request carries the credential, the service's user agent, the options
-// and a JSON body, and its answer decodes and can be read again.
+// A request carries the credential, the service's user agent, the options and a JSON body. Its answer can be read again until it decodes, and is
+// then let go.
 func TestRequest(t *testing.T) {
 	t.Parallel()
 
@@ -208,15 +208,36 @@ func TestRequest(t *testing.T) {
 		t.Errorf("the server saw %s %s, headers %v, body %q", r.Method, r.URL, r.Header, body)
 	}
 
-	var model struct{ Name string }
-	if err := resp.Unmarshal(&model); err != nil || model.Name != "a" {
-		t.Errorf("Unmarshal = %+v, %v", model, err)
-	}
+	// one that does not decode is kept, to be read again
 	if err := resp.Unmarshal(&[]int{}); err == nil || client.StatusCode(err) != 0 || !strings.Contains(err.Error(), `POST /Items/a%2Fb: the answer is not what this client reads there`) && !strings.Contains(err.Error(), "the answer is not what this client reads there") {
 		t.Errorf("an answer that does not decode = %v", err)
 	}
 	if again, _ := io.ReadAll(resp.Body); string(again) != `{"Name": "a"}` {
 		t.Errorf("the body read again = %q", again)
+	}
+
+	// one that decodes is let go, and a second read says so rather than leaving the model empty
+	var model struct{ Name string }
+	if err := resp.Unmarshal(&model); err != nil || model.Name != "a" {
+		t.Errorf("Unmarshal = %+v, %v", model, err)
+	}
+	if again, _ := io.ReadAll(resp.Body); len(again) != 0 {
+		t.Errorf("the body after decoding = %q, want nothing", again)
+	}
+	if err := resp.Unmarshal(&model); err == nil || !strings.Contains(err.Error(), "the answer was read once already") {
+		t.Errorf("a second Unmarshal = %v", err)
+	}
+
+	// a caller that reads it raw as well, as the sweep does, has it kept
+	keeping, err := req.Execute(client.KeepAnswers(t.Context()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keeping.Unmarshal(&model); err != nil || model.Name != "a" {
+		t.Errorf("Unmarshal kept = %+v, %v", model, err)
+	}
+	if again, _ := io.ReadAll(keeping.Body); string(again) != `{"Name": "a"}` {
+		t.Errorf("the body kept = %q", again)
 	}
 	if err := req.Marshal(func() {}); err == nil {
 		t.Error("Marshal of what is not JSON succeeded")
@@ -231,8 +252,7 @@ func TestRequest(t *testing.T) {
 	}
 }
 
-// Text is the body as it was sent, whatever the server calls it, and leaves
-// the body to be read again.
+// Text is the body as it was sent, whatever the server calls it, and leaves the body to be read again: unlike JSON, text is short.
 func TestText(t *testing.T) {
 	t.Parallel()
 

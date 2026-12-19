@@ -68,6 +68,10 @@ A method whose answer is a file, or that takes files beside its arguments, needs
 
 A server that shows a secret only to some callers sends the rest a placeholder, `********`, in its place whatever the field's type, so a number or a record arrives as text and the whole answer fails to read. A field the `NamedTypes` workaround holds as `client.Secret[T]` reads either: `Value` is the value and `Hidden` says the placeholder came. Written back, a hidden value goes out as the placeholder it came as. Printed, by itself or inside a record, it shows `***`, so a record logged by mistake gives nothing away.
 
+## An answer read raw
+
+A JSON answer is read whole, then let go once it is decoded into `Answer`, so a large one is not held twice. Text is short, and kept. A caller that also reads `HttpResponse.Body` passes `client.KeepAnswers(ctx)`, as the sweep does.
+
 ## A value of the wrong kind
 
 One value the model types wrongly (a record where it has text) fails the whole answer. A client made with `client.WithMisfits(report)` reads the answer without that value instead and tells `report` which places it left out, to log. A JSON-RPC connection does the same by decoding with `client.ReadWhatFits(data, into)` in place of `json.Unmarshal`. Leave both off in a sweep, so the model gets fixed.

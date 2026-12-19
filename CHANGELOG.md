@@ -1,6 +1,7 @@
-## v0.15.1 (unreleased)
+## v0.16.0 (unreleased)
 
 - **A record keyed by labels with commas in them is read as a map.** Before, its generated code did not build.
+- **A large answer is no longer held twice.** Once decoded into `Answer`, `HttpResponse.Body` is empty; `client.KeepAnswers(ctx)` keeps it.
 
 ## v0.15.0 (2026-12-12)
 

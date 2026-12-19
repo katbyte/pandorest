@@ -60,7 +60,7 @@ A path parameter is escaped, slashes included, so an id with a slash in it stays
 
 ```go
 res, err := c.GetItems(ctx, emby.GetItemsOptions{Recursive: new(true), Limit: new(50)})
-res.HttpResponse // set whenever the server answered, its body readable again
+res.HttpResponse // set whenever the server answered; its body is let go once decoded into Answer
 res.Answer       // *emby.QueryResultBaseItemDto, also res.Items through the embed
 
 all, err := c.GetItemsComplete(ctx)
