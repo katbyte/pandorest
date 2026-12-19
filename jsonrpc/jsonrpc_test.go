@@ -275,6 +275,31 @@ func TestParseIndented(t *testing.T) {
 	}
 }
 
+// A record keyed by labels, as TrueNAS's certificate profiles, is read as a map, so what it holds is left in place for the importer
+// rather than named for the labels.
+func TestParseLabelledRecord(t *testing.T) {
+	t.Parallel()
+
+	const doc = `{
+  "webui.crypto.csr_profiles": {"accepts": [], "returns": [{"title": "result", "type": "object", "properties": {
+    "TLS Server (e.g. Web UI, FTPS, Apps) - RSA": {"type": "object", "properties": {"key_length": {"type": "integer"}, "cert_extensions": {"type": "object", "properties": {"ca": {"type": "boolean"}}}}},
+    "TLS Server (e.g. Web UI, FTPS, Apps) - EC": {"type": "object", "properties": {"ec_curve": {"type": "string"}, "cert_extensions": {"type": "object", "properties": {"ca": {"type": "boolean"}}}}}
+  }}]}
+}`
+	spec, _, err := jsonrpc.Parse([]byte(doc), "T", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := openapi.SortedKeys(spec.Components.Schemas); !slices.Equal(got, []string{"WebuiCryptoCsrProfilesAnswer"}) {
+		t.Errorf("the schemas are %v, want the answer alone", got)
+	}
+	for label, p := range spec.Components.Schemas["WebuiCryptoCsrProfilesAnswer"].Properties {
+		if p.RefName() != "" || p.Properties["cert_extensions"] == nil || p.Properties["cert_extensions"].RefName() != "" {
+			t.Errorf("%s = %+v, want it in place", label, p)
+		}
+	}
+}
+
 func TestParseRefuses(t *testing.T) {
 	t.Parallel()
 

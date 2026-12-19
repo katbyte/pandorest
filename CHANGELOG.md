@@ -1,3 +1,7 @@
+## v0.15.1 (unreleased)
+
+- **A record keyed by labels with commas in them is read as a map.** Before, its generated code did not build.
+
 ## v0.15.0 (2026-12-12)
 
 - **The licence is now AGPL-3.0.** Anyone who runs a changed copy for others over a network must share their changes.

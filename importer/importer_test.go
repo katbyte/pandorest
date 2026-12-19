@@ -437,6 +437,43 @@ func TestInlineShapes(t *testing.T) {
 	}
 }
 
+// A record keyed by labels Go cannot read into fields, as TrueNAS's certificate profiles, is a map: of the one shape its values share, or of
+// anything when they differ. Named or written in place, it makes no model.
+func TestARecordKeyedByLabelsIsAMap(t *testing.T) {
+	t.Parallel()
+
+	profile := func(key string) *openapi.Schema {
+		return &openapi.Schema{Type: openapi.TypeObject, Properties: map[string]*openapi.Schema{key: {Type: openapi.TypeInteger}}}
+	}
+	svc, err := importMini(t, func(s *openapi.Spec) {
+		s.Components.Schemas["Profiles"] = &openapi.Schema{Type: openapi.TypeObject, Properties: map[string]*openapi.Schema{"TLS Server (e.g. Web UI, FTPS, Apps) - RSA": profile("key_length"), "TLS Server (e.g. Web UI, FTPS, Apps) - EC": profile("ec_curve")}}
+		item := s.Components.Schemas["Item"].Properties
+		item["profiles"] = &openapi.Schema{Ref: openapi.SchemaRefPrefix + "Profiles"}
+		item["limits"] = &openapi.Schema{Type: openapi.TypeObject, Properties: map[string]*openapi.Schema{"a, b": {Type: openapi.TypeInteger}, `say "c"`: {Type: openapi.TypeInteger}}}
+		item["sizes"] = &openapi.Schema{Type: openapi.TypeObject, Properties: map[string]*openapi.Schema{"small, medium": profile("width"), "large": profile("width")}, AdditionalProperties: []byte(`{"type": "object", "properties": {"width": {"type": "integer"}}}`)}
+		item["mixed"] = &openapi.Schema{Type: openapi.TypeObject, Properties: map[string]*openapi.Schema{"a, b": {Type: openapi.TypeInteger}}, AdditionalProperties: []byte(`{"type": "string"}`)}
+		item["plain"] = &openapi.Schema{Type: openapi.TypeObject, Properties: map[string]*openapi.Schema{"Web UI (e.g.) - x.y:z": {Type: openapi.TypeInteger}}}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	models := svc.Models()
+	fields := map[string]string{}
+	for _, f := range models["Item"].Fields {
+		fields[f.JSONName] = f.Type.String()
+	}
+	want := map[string]string{"profiles": "Dictionary[Any]", "limits": "Dictionary[Integer]", "sizes": "Dictionary[Reference(ItemSizes)]", "mixed": "Dictionary[Any]", "plain": "Reference(ItemPlain)"}
+	for k, v := range want {
+		if fields[k] != v {
+			t.Errorf("Item.%s = %q, want %q", k, fields[k], v)
+		}
+	}
+	if models["Profiles"] != nil || models["ItemLimits"] != nil {
+		t.Errorf("a record keyed by labels made a model: %v, %v", models["Profiles"], models["ItemLimits"])
+	}
+}
+
 // importMiniWarnings imports the patched mini document and returns the
 // warnings the importer logged.
 func importMiniWarnings(t *testing.T, patch func(*openapi.Spec)) (svc *definitions.Service, warnings []string) {
