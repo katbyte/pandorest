@@ -2,6 +2,7 @@
 
 - **A record keyed by labels with commas in them is read as a map.** Before, its generated code did not build.
 - **A long list of big records is read in far less memory.** It is counted first, so it is never regrown as it fills.
+- **A JSON-RPC connection can read its answers the same way.** `client.ReadAnswer` counts first, and `client.Member` takes a result out of its envelope uncopied.
 - **A large answer is no longer held twice.** Once decoded into `Answer`, `HttpResponse.Body` is empty; `client.KeepAnswers(ctx)` keeps it.
 
 ## v0.15.0 (2026-12-12)

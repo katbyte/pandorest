@@ -74,7 +74,9 @@ A JSON answer is read whole, then let go once it is decoded into `Answer`, so a 
 
 ## A long list
 
-A list of big records at the top of an answer, or in a field of the record that is the answer, is counted before it is read and made that size, so it is not copied over and over as it grows. Ten thousand sparse Emby items read in a quarter of the memory and half the time. `client.ReadWhatFits` does the same for a JSON-RPC connection.
+A list of big records at the top of an answer, or in a field of the record that is the answer, is counted before it is read and made that size, so it is not copied over and over as it grows. Ten thousand sparse Emby items read in a quarter of the memory and half the time.
+
+A JSON-RPC connection decodes its own answers, so it asks for the same: `client.ReadAnswer(data, into)` in place of `json.Unmarshal`, or `client.ReadWhatFits`. An answer comes inside an envelope, and reading the envelope's `result` as a `json.RawMessage` copies it whole. `client.Member(frame, "result")` hands over that part of the frame uncopied; decode the envelope's other fields first, which refuses a frame that is not JSON.
 
 ## A value of the wrong kind
 
