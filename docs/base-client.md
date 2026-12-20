@@ -70,7 +70,7 @@ A server that shows a secret only to some callers sends the rest a placeholder, 
 
 ## An answer read raw
 
-A JSON answer is read whole, then let go once it is decoded into `Answer`, so a large one is not held twice. Text is short, and kept. A caller that also reads `HttpResponse.Body` passes `client.KeepAnswers(ctx)`, as the sweep does.
+A JSON answer is read whole, then let go once it is decoded into `Answer`, so a large one is not held twice. Text is short, and kept. A caller that also reads `HttpResponse.Body` passes `client.KeepAnswers(ctx)`, as the sweep does; without it, that read fails and says so.
 
 ## A long list
 

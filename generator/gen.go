@@ -442,6 +442,7 @@ func (g *gen) fileHeader(body string) string {
 		{"fmt", "fmt."},
 		{"io", "io."},
 		{"iter", "iter."},
+		{"maps", "maps."},
 		{"net/http", "http."},
 		{"net/http/httptest", "httptest."},
 		{"net/url", "url."},

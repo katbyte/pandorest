@@ -535,3 +535,63 @@ func TestDeclaredSchemasAndAlsoAnswers(t *testing.T) {
 		}
 	}
 }
+
+// A field is added to a record the document declares in place in an answer, named by the operation and where in its answer it sits, and the
+// plain forms do the same inside a workaround of a repository's own.
+func TestPropertiesInAnswers(t *testing.T) {
+	t.Parallel()
+
+	load := func() *openapi.Spec {
+		spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Inline", "version": "1"}, "paths": {
+  "/Activity": {"get": {"operationId": "GetActivity", "responses": {"200": {"content": {"application/json": {"schema": {"type": "object", "properties": {
+    "events": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "integer"}}}}, "latest": {"$ref": "#/components/schemas/Thing"}}}}}}}}},
+  "/Things": {"get": {"operationId": "GetThings", "responses": {"200": {"content": {"application/json": {"schema": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "integer"}}}}}}}}}},
+  "/Ping": {"get": {"operationId": "Ping", "responses": {"200": {}}}}},
+  "components": {"schemas": {"Thing": {"type": "object", "properties": {"id": {"type": "integer"}}}}}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return spec
+	}
+	text := func() *openapi.Schema { return &openapi.Schema{Type: openapi.TypeString} }
+
+	spec := load()
+	w := workarounds.UndeclaredProperties(about("inline-fields", "answers the document declares in place leave fields out"), map[string]map[string]*openapi.Schema{
+		"GET /Activity":          {"total": {Type: openapi.TypeInteger}},
+		"GET /Activity events[]": {"image": text()},
+		"GET /Things []":         {"name": text()},
+		"Thing":                  {"name": text()},
+	})
+	if err := w.Apply(spec); err != nil {
+		t.Fatal(err)
+	}
+	activity := spec.Operation("GET", "/Activity").Responses["200"].Content["application/json"].Schema
+	things := spec.Operation("GET", "/Things").Responses["200"].Content["application/json"].Schema
+	if activity.Properties["total"] == nil || activity.Properties["events"].Items.Properties["image"] == nil || things.Items.Properties["name"] == nil || spec.Components.Schemas["Thing"].Properties["name"] == nil {
+		t.Errorf("a field was not added: activity %+v, things %+v", activity.Properties, things.Items.Properties)
+	}
+
+	for _, tc := range []struct{ where, want string }{
+		{"GET /Activity events[]", "GET /Activity events[] declares id now"},
+		{"GET /Activity latest", "GET /Activity latest is the schema Thing, so name it instead"},
+		{"GET /Activity latest.id", "GET /Activity latest.id: the answer reaches the schema Thing before id, so name Thing instead"},
+		{"GET /Activity nothing[]", "GET /Activity nothing[]: the answer has nothing at nothing[]"},
+		{"GET /Activity events", "GET /Activity events is not a record"},
+		{"GET /Ping", "GET /Ping declares no JSON answer"},
+		{"GET /Gone", "GET /Gone is not in the document"},
+	} {
+		err := workarounds.AddProperties(load(), map[string]map[string]*openapi.Schema{tc.where: {"id": text()}})
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("%s = %v, want %q", tc.where, err, tc.want)
+		}
+	}
+
+	spec = load()
+	if err := workarounds.AddAnswers(spec, map[string]workarounds.Answer{"GET /Ping": workarounds.Text("text/plain")}); err != nil {
+		t.Fatal(err)
+	}
+	if m := spec.Operation("GET", "/Ping").Responses["200"].Content["text/plain"]; m == nil || !m.Text {
+		t.Errorf("AddAnswers left GET /Ping answering %+v", spec.Operation("GET", "/Ping").Responses["200"].Content)
+	}
+}

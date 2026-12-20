@@ -386,21 +386,38 @@ func KeepAnswers(ctx context.Context) context.Context {
 	return context.WithValue(ctx, keepAnswers{}, true)
 }
 
-// release lets the body go once it has been read into what the caller asked for, unless the request's context keeps it. Reading it a second time
-// is an error rather than an empty answer.
+// release lets the body go once it has been read into what the caller asked for, unless the request's context keeps it. Reading it a second time,
+// here or straight from Body, is an error rather than an empty answer.
 func (r *Response) release() {
 	if r.Request != nil && r.Request.Context().Value(keepAnswers{}) != nil {
 		return
 	}
 
 	r.body, r.spent = nil, true
-	r.Body = http.NoBody
+	r.Body = spentBody{r.spentError()}
 }
+
+// spentError is what reading an answer that was let go says, naming how to keep it.
+func (r *Response) spentError() error {
+	where := "the answer"
+	if r.Request != nil {
+		where = r.Request.Method + " " + r.Request.URL.Path
+	}
+
+	return fmt.Errorf("%s: the answer was read once already, and let go; pass client.KeepAnswers(ctx) to read it again", where)
+}
+
+// spentBody stands in for an answer that was let go, so reading it raw fails with why rather than reading as empty.
+type spentBody struct{ err error }
+
+func (b spentBody) Read([]byte) (int, error) { return 0, b.err }
+
+func (spentBody) Close() error { return nil }
 
 // hold reads the body whole, if it has not been, and leaves it readable again.
 func (r *Response) hold() error {
 	if r.spent {
-		return fmt.Errorf("%s %s: the answer was read once already, and let go", r.Request.Method, r.Request.URL.Path)
+		return r.spentError()
 	}
 
 	if !r.held {

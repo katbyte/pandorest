@@ -44,6 +44,7 @@ A repository that vendors its dependencies takes a new pandorest in this order: 
 | `LearnAnswers`, `AnswerRules` | an answer the document leaves untyped is typed from what a real server was seen to answer, kept in `<name>-answers-<version>.json` beside the document. The rules say which records are kept by key, which places hold anything, and which records several places answer. Off, such an answer stays `any`. See [Learning what a server answers](learning-answers.md) |
 | `SendNull` | in a record a request sends, a field the document says may be null is a `client.Nullable`, which is left out, null or a value, for a server that clears a value on null (Home Assistant). Off, such a field is held like any other and null cannot be sent |
 | `WrittenWhole` | settings schemas read and written back whole, whose empty strings and zeros are sent rather than left out |
+| `Settings` | the record a server keeps one of a thing's settings in, as the *arr keep an indexer's (`Field`). The package gets `FieldNamed`, `FieldText`, `FieldNumber` and `FieldNumbers` to read one by name, and `SetFields` to set them by name, each value made what its setting holds |
 | `SendRequired` | a property the document requires is always sent |
 | `PreferJSON` | a response that lists JSON beside another type answers JSON, not a file |
 | `TextAnswers` | an answer labelled `text/plain` is short text read whole into a string and closed, not a file left open for the caller (Audiobookshelf answers `OK` to most writes). One declared `format: binary`, or by the `File` workaround, stays a file |
@@ -55,7 +56,7 @@ A repository that vendors its dependencies takes a new pandorest in this order: 
 | `Client` | the source of `client.go` in place of the default, for a service that wants a `New` of another shape. It declares no imports and may use the standard packages generated code does |
 | `Notes` | a paragraph for the generated package's documentation |
 
-A name the config gets wrong fails the import rather than doing nothing: a `KeepNull` field that is not a boolean, a string, a number that is nullable or sent, or a list of them, a `WrittenWhole` schema that is not there, a `Words` entry that is not its key's letters.
+A name the config gets wrong fails the import rather than doing nothing: a `KeepNull` field that is not a boolean, a string, a number that is nullable or sent, or a list of them, a `WrittenWhole` schema that is not there, a `Settings` record without a name, type, value and choices, a `Words` entry that is not its key's letters.
 
 ## Ids
 

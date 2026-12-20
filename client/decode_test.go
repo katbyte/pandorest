@@ -38,3 +38,24 @@ func TestDecode(t *testing.T) {
 		t.Errorf("Decode of a list = %v, %v", list, err)
 	}
 }
+
+// A queued command's body reads back as its own type, passing over what the server adds; a command of another name is an error.
+func TestCommandAs(t *testing.T) {
+	t.Parallel()
+
+	type refresh struct {
+		MovieIDs []int  `json:"movieIds"`
+		Name     string `json:"name"`
+	}
+	body := map[string]any{"movieIds": []any{float64(4), float64(7)}, "name": "RefreshMovie", "sendUpdatesToClient": true, "isExclusive": false}
+	got, err := client.CommandAs[refresh]("RefreshMovie", "RefreshMovie", body)
+	if err != nil || len(got.MovieIDs) != 2 || got.MovieIDs[1] != 7 || got.Name != "RefreshMovie" {
+		t.Errorf("CommandAs = %+v, %v", got, err)
+	}
+	if _, err := client.CommandAs[refresh]("RssSync", "RefreshMovie", body); err == nil || err.Error() != `the command is "RssSync", not "RefreshMovie"` {
+		t.Errorf("another command = %v", err)
+	}
+	if _, err := client.CommandAs[refresh]("RefreshMovie", "RefreshMovie", map[string]any{"movieIds": "all"}); err == nil {
+		t.Error("a body of the wrong kind read")
+	}
+}

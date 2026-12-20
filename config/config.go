@@ -313,6 +313,11 @@ type Service struct {
 	// left out as null, which is not the value that was read. A name the
 	// document does not have fails the import.
 	WrittenWhole []string
+	// Settings names the object schema a server keeps one of a thing's settings in, by name with its value, as the *arr keep an
+	// indexer's or a download client's (Field: name, type, value and selectOptions). The package then has <Model>Named, <Model>Text,
+	// <Model>Number and <Model>Numbers to read one by name from a list of them, and Set<Model>s to set them by name, each value made what
+	// its setting holds. A schema the document does not have, or one without those fields, fails the import.
+	Settings string
 	// KeepNull names the model fields, as Schema.property, or as
 	// Model.property for a record the document declares inline and the
 	// importer names (Dockhand's PostRegistriesTestAnswer), whose zero is

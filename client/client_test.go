@@ -216,13 +216,16 @@ func TestRequest(t *testing.T) {
 		t.Errorf("the body read again = %q", again)
 	}
 
-	// one that decodes is let go, and a second read says so rather than leaving the model empty
+	// one that decodes is let go, and a second read says so rather than leaving the model empty, read raw or not
 	var model struct{ Name string }
 	if err := resp.Unmarshal(&model); err != nil || model.Name != "a" {
 		t.Errorf("Unmarshal = %+v, %v", model, err)
 	}
-	if again, _ := io.ReadAll(resp.Body); len(again) != 0 {
-		t.Errorf("the body after decoding = %q, want nothing", again)
+	if again, err := io.ReadAll(resp.Body); len(again) != 0 || err == nil || !strings.Contains(err.Error(), "POST /Items/a/b: the answer was read once already, and let go; pass client.KeepAnswers") {
+		t.Errorf("the body read raw after decoding = %q, %v", again, err)
+	}
+	if err := resp.Body.Close(); err != nil {
+		t.Errorf("closing the let go body = %v", err)
 	}
 	if err := resp.Unmarshal(&model); err == nil || !strings.Contains(err.Error(), "the answer was read once already") {
 		t.Errorf("a second Unmarshal = %v", err)

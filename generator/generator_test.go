@@ -909,6 +909,89 @@ func TestAccessors(t *testing.T) {
 	}
 }
 
+// A record named as the service's Settings gets the functions that read one of a list of them by name and set them by name, each value
+// made what its setting holds; a record without what they read fails the import.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestSettings(t *testing.T) {
+	spec := func(field string) *openapi.Spec {
+		spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+    "/indexer": {"get": {"operationId": "GetIndexer", "tags": ["Indexer"], "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/IndexerResource"}}}}}}}},
+  "components": {"schemas": {
+    "IndexerResource": {"type": "object", "properties": {"id": {"type": "integer"}, "fields": {"type": "array", "items": {"$ref": "#/components/schemas/Field"}}}},
+    "Field": {"type": "object", "properties": {"name": {"type": "string"}, "type": {"type": "string"}, ` + field + `, "selectOptions": {"type": "array", "items": {"$ref": "#/components/schemas/SelectOption"}}}},
+    "SelectOption": {"type": "object", "properties": {"name": {"type": "string"}, "value": {"type": "integer"}}}}}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return spec
+	}
+	cfg := config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey", Settings: "Field"}
+
+	if _, err := importer.FromSpec(cfg, spec(`"value": {"type": "string"}`), nil, nil); err == nil || !strings.Contains(err.Error(), "the config's Settings names Field, which needs a text name and type and a value of any kind") {
+		t.Errorf("a Settings record whose value is text = %v", err)
+	}
+	if _, err := importer.FromSpec(config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Settings: "Setting"}, spec(`"value": {}`), nil, nil); err == nil || !strings.Contains(err.Error(), "the config's Settings names Setting, and the document has no object schema by that name") {
+		t.Errorf("a Settings record the document lacks = %v", err)
+	}
+
+	svc, err := importer.FromSpec(cfg, spec(`"value": {}`), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := generateInModule(t, svc, generator.Options{})
+	if err := os.WriteFile(filepath.Join(dir, "settings_test.go"), []byte(`package mini
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestSettings(t *testing.T) {
+	t.Parallel()
+
+	fields := []Field{
+		{Name: "baseUrl", Type: "textbox", Value: "http://a"},
+		{Name: "seedRatio", Type: "number", Value: 1.5},
+		{Name: "categories", Type: "select", Value: []any{2000.0, 5000.0}, SelectOptions: []SelectOption{{Name: "Movies", Value: 2000}, {Name: "TV", Value: 5000}}},
+		{Name: "priority", Type: "select", SelectOptions: []SelectOption{{Name: "Low", Value: 0}, {Name: "High", Value: 1}}},
+		{Name: "enabled", Type: "checkbox", Value: false},
+		{Name: "notes", Type: "info"},
+	}
+	if FieldText(fields, " BASEURL ") != "http://a" || FieldText(fields, "missing") != "" || FieldText(fields, "seedRatio") != "1.5" {
+		t.Error("FieldText does not read the value as text")
+	}
+	if n, ok := FieldNumber(fields, "seedRatio"); !ok || n != 1.5 {
+		t.Errorf("FieldNumber = %v, %v", n, ok)
+	}
+	if got := FieldNumbers(fields, "categories"); len(got) != 2 || got[1] != 5000 {
+		t.Errorf("FieldNumbers = %v", got)
+	}
+
+	if err := SetFields(fields, map[string]any{"seedRatio": "2.5", "priority": "high", "enabled": "true", "baseUrl": "http://b"}); err != nil {
+		t.Fatal(err)
+	}
+	if FieldNamed(fields, "seedRatio").Value != 2.5 || FieldNamed(fields, "priority").Value != 1 || FieldNamed(fields, "baseUrl").Value != "http://b" {
+		t.Errorf("SetFields left %+v", fields)
+	}
+	if enabled, ok := FieldNamed(fields, "enabled").Value.(bool); !ok || !enabled {
+		t.Errorf("SetFields left the checkbox %#v", FieldNamed(fields, "enabled").Value)
+	}
+	if err := SetFields(fields, map[string]any{"seedRatoi": 1}); err == nil || err.Error() != "no setting \"seedRatoi\" (have: baseUrl, seedRatio, categories, priority, enabled)" {
+		t.Errorf("a name no setting has = %v", err)
+	}
+	if err := SetFields(fields, map[string]any{"priority": "urgent"}); err == nil || !strings.Contains(err.Error(), "setting priority: \"urgent\" is not one of: Low, High") {
+		t.Errorf("a choice not offered = %v", err)
+	}
+}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+}
+
 // the generated tests prove both on the wire.
 //
 //nolint:paralleltest // writes the testdata package the other tests would remove
@@ -1981,25 +2064,37 @@ func TestGenerateServiceOptions(t *testing.T) {
 //
 //nolint:paralleltest // writes the testdata package the other tests would remove
 func TestCommands(t *testing.T) {
-	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+	set := workarounds.CommandSet{
+		Post: "POST /api/v3/command", Get: "GET /api/v3/command/{id}", Status: "status", Finished: []string{"completed", "failed", "aborted"}, Failed: []string{"failed", "aborted"},
+		Commands: map[string]map[string]*openapi.Schema{"RefreshSeries": {"seriesId": {Type: "integer"}}, "RssSync": {}}, Body: "body",
+	}
+	cfg := config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey"}
+	imported := func(set workarounds.CommandSet) (*definitions.Service, error) {
+		spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
     "/api/v3/command": {"post": {"operationId": "PostCommand", "tags": ["Command"], "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/CommandResource"}}}},
       "responses": {"201": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/CommandResource"}}}}}}},
     "/api/v3/command/{id}": {"get": {"operationId": "GetCommandById", "tags": ["Command"], "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
       "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/CommandResource"}}}}}}}},
-  "components": {"schemas": {"CommandResource": {"type": "object", "properties": {"id": {"type": "integer"}, "name": {"type": "string"}, "status": {"$ref": "#/components/schemas/CommandStatus"}, "message": {"type": "string"}}},
+  "components": {"schemas": {"CommandResource": {"type": "object", "properties": {"id": {"type": "integer"}, "name": {"type": "string"}, "status": {"$ref": "#/components/schemas/CommandStatus"}, "message": {"type": "string"}, "body": {"type": "object", "additionalProperties": {}}}},
     "CommandStatus": {"type": "string", "enum": ["queued", "started", "completed", "failed", "aborted"]}}}}`))
-	if err != nil {
-		t.Fatal(err)
+		if err != nil {
+			return nil, err
+		}
+		if err := workarounds.Commands(workarounds.About{Name: "mini-commands", Service: "mini", Bug: "the command body is an open record"}, set).Apply(spec); err != nil {
+			return nil, err
+		}
+
+		return importer.FromSpec(cfg, spec, nil, nil)
 	}
-	w := workarounds.Commands(workarounds.About{Name: "mini-commands", Service: "mini", Bug: "the command body is an open record"}, workarounds.CommandSet{
-		Post: "POST /api/v3/command", Get: "GET /api/v3/command/{id}", Status: "status", Finished: []string{"completed", "failed", "aborted"}, Failed: []string{"failed", "aborted"},
-		Commands: map[string]map[string]*openapi.Schema{"RefreshSeries": {"seriesId": {Type: "integer"}}, "RssSync": {}},
-	})
-	if err := w.Apply(spec); err != nil {
-		t.Fatal(err)
+
+	// a Body the answer has no field for is refused when imported
+	wrong := set
+	wrong.Body = "payload"
+	if _, err := imported(wrong); err == nil || !strings.Contains(err.Error(), `answers no record with a "payload" field`) {
+		t.Errorf("a Body the answer lacks = %v", err)
 	}
-	cfg := config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey"}
-	svc, err := importer.FromSpec(cfg, spec, nil, nil)
+
+	svc, err := imported(set)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2011,6 +2106,10 @@ func TestCommands(t *testing.T) {
 		"command_method_refreshseries.go": {"func (c Client) RefreshSeries(ctx context.Context, input RefreshSeriesCommand) (result RefreshSeriesResponse, err error) {", "\tinput.Name = \"RefreshSeries\"\n", "func (c Client) RefreshSeriesAndWait(ctx context.Context, input RefreshSeriesCommand, wait time.Duration) (result GetCommandByIdResponse, err error) {", "return c.WaitForCommand(ctx, queued.Answer.Id, wait)"},
 		"command_method_postcommand.go":   {"func (c Client) WaitForCommand(ctx context.Context, id int, wait time.Duration) (result GetCommandByIdResponse, err error) {", `if slices.Contains([]string{"failed", "aborted"}, status) {`, `if slices.Contains([]string{"completed", "failed", "aborted"}, status) {`, "id, result.Answer.Name, status, result.Answer.Message, client.ErrCommandFailed)", "client.ErrCommandRunning)"},
 		"command_model_rsssynccommand.go": {"type RssSyncCommand struct {", "Name string `json:\"name,omitempty\"`"},
+		"command_model_commandresource.go": {
+			"func (m CommandResource) AsRefreshSeriesCommand() (RefreshSeriesCommand, error) {\n\treturn client.CommandAs[RefreshSeriesCommand](m.Name, \"RefreshSeries\", m.Body)\n}",
+			"func (m CommandResource) AsRssSyncCommand() (RssSyncCommand, error) {\n\treturn client.CommandAs[RssSyncCommand](m.Name, \"RssSync\", m.Body)\n}",
+		},
 	} {
 		src := read(t, dir, file)
 		for _, want := range wants {

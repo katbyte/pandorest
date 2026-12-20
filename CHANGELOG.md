@@ -1,3 +1,12 @@
+## Unreleased
+
+- **Reading an answer that was let go now fails and says why.** Before, it read as empty; `client.KeepAnswers(ctx)` keeps it.
+- **A queued command reads back as its own type.** Set `Body` on `Commands`, then call `As<Name>Command()`.
+- **A record turns into named values and back.** `client.ToMap` and `client.FromMap` refuse a name the record does not have.
+- **Settings kept as named fields can be read and set by name.** Set `Settings`, then use `FieldText`, `SetFields` and the like.
+- **`UndeclaredProperties` reaches records declared inside an answer.** Name the call and the place: `GET /api/activity events[]`.
+- **Two default workarounds can be used inside your own.** `AddAnswers` and `AddProperties` do what `UndeclaredAnswers` and `UndeclaredProperties` do.
+
 ## v0.16.0 (2026-12-19)
 
 - **A record keyed by labels with commas in them is read as a map.** Before, its generated code did not build.

@@ -563,3 +563,20 @@ var (
 	ErrCommandFailed  = errors.New("the command failed")
 	ErrCommandRunning = errors.New("the command is still running")
 )
+
+// CommandAs reads the body a command was queued with back as that command's own type, given the name the server says the command
+// has and the one the type is for; a command of another name is an error. What the server adds to the body beyond the type is passed
+// over. A generated As<Name>Command method calls it.
+func CommandAs[T any](name, want string, body any) (T, error) {
+	var v T
+	if name != want {
+		return v, fmt.Errorf("the command is %q, not %q", name, want)
+	}
+
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return v, err
+	}
+
+	return Decode[T](raw)
+}
