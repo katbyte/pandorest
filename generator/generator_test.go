@@ -2242,14 +2242,16 @@ func TestCommands(t *testing.T) {
 		Commands: map[string]map[string]*openapi.Schema{"RefreshSeries": {"seriesId": {Type: "integer"}}, "RssSync": {}}, Body: "body",
 	}
 	cfg := config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey"}
-	imported := func(set workarounds.CommandSet) (*definitions.Service, error) {
-		spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+	open := `{"type": "object", "additionalProperties": {}}`
+	imported := func(set workarounds.CommandSet, body string) (*definitions.Service, error) {
+		spec, err := openapi.Parse([]byte(strings.Replace(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
     "/api/v3/command": {"post": {"operationId": "PostCommand", "tags": ["Command"], "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/CommandResource"}}}},
       "responses": {"201": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/CommandResource"}}}}}}},
     "/api/v3/command/{id}": {"get": {"operationId": "GetCommandById", "tags": ["Command"], "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}],
       "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/CommandResource"}}}}}}}},
-  "components": {"schemas": {"CommandResource": {"type": "object", "properties": {"id": {"type": "integer"}, "name": {"type": "string"}, "status": {"$ref": "#/components/schemas/CommandStatus"}, "message": {"type": "string"}, "body": {"type": "object", "additionalProperties": {}}}},
-    "CommandStatus": {"type": "string", "enum": ["queued", "started", "completed", "failed", "aborted"]}}}}`))
+  "components": {"schemas": {"CommandResource": {"type": "object", "properties": {"id": {"type": "integer"}, "name": {"type": "string"}, "status": {"$ref": "#/components/schemas/CommandStatus"}, "message": {"type": "string"}, "body": BODY}},
+    "Command": {"type": "object", "properties": {"name": {"type": "string"}, "trigger": {"type": "string"}}},
+    "CommandStatus": {"type": "string", "enum": ["queued", "started", "completed", "failed", "aborted"]}}}}`, "BODY", body, 1)))
 		if err != nil {
 			return nil, err
 		}
@@ -2263,11 +2265,11 @@ func TestCommands(t *testing.T) {
 	// a Body the answer has no field for is refused when imported
 	wrong := set
 	wrong.Body = "payload"
-	if _, err := imported(wrong); err == nil || !strings.Contains(err.Error(), `answers no record with a "payload" field`) {
+	if _, err := imported(wrong, open); err == nil || !strings.Contains(err.Error(), `answers no record with a "payload" field`) {
 		t.Errorf("a Body the answer lacks = %v", err)
 	}
 
-	svc, err := imported(set)
+	svc, err := imported(set, open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2302,6 +2304,38 @@ func TestCommands(t *testing.T) {
 	if src := read(t, dir, "command/method_refreshseries.go"); !strings.Contains(src, "func (c Client) RefreshSeriesAndWait(ctx context.Context, input mini.RefreshSeriesCommand, wait time.Duration) (result mini.GetCommandByIdResponse, err error) {") {
 		t.Errorf("the grouped command method lacks AndWait:\n%s", src)
 	}
+
+	// a body declared as the record of what every command shares still reads back each command's own fields
+	svc, err = imported(set, `{"$ref": "#/components/schemas/Command"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = generateInModule(t, svc, generator.Options{})
+	check := `package mini
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestCommandOwnFields(t *testing.T) {
+	t.Parallel()
+
+	var queued CommandResource
+	if err := json.Unmarshal([]byte(` + "`" + `{"id": 1, "name": "RefreshSeries", "body": {"name": "RefreshSeries", "trigger": "manual", "seriesId": 5}}` + "`" + `), &queued); err != nil {
+		t.Fatal(err)
+	}
+	got, err := queued.AsRefreshSeriesCommand()
+	if err != nil || got.SeriesId != 5 || queued.Body.Trigger != "manual" {
+		t.Errorf("AsRefreshSeriesCommand = %+v, %v", got, err)
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "command_check_test.go"), []byte(check), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
 }
 
 // A record typed from what a real server answered says so in its doc comment, rather than claim the document declares it.

@@ -879,7 +879,7 @@ func TestKeepNull(t *testing.T) {
 	// an answer declared inline, in a document with no components, is a model only once its operation is read
 	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Dock", "version": "1"}, "paths": {
     "/registries/test": {"post": {"operationId": "PostRegistriesTest", "tags": ["Registries"],
-      "responses": {"200": {"content": {"application/json": {"schema": {"type": "object", "properties": {"authenticated": {"type": "boolean"}, "message": {"type": "string"}}}}}}}}}}}`))
+      "responses": {"200": {"content": {"application/json": {"schema": {"type": "object", "properties": {"authenticated": {"type": "boolean"}, "message": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}}}}}}}}}}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -891,14 +891,14 @@ func TestKeepNull(t *testing.T) {
 		t.Errorf("PostRegistriesTestAnswer.authenticated = %+v, want kept", f)
 	}
 
-	// a whole record, every field a pointer can keep
+	// a whole record, every field a pointer can keep, its lists left as they are
 	svc, err = FromSpec(config.Service{Name: "dock", Package: "dock", Naming: config.OperationIDNaming, Auth: "APIKey", KeepNull: []string{"PostRegistriesTestAnswer.*"}}, spec, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range svc.Models()["PostRegistriesTestAnswer"].Fields {
-		if !f.KeepsNull {
-			t.Errorf("PostRegistriesTestAnswer.* left %s", f.JSONName)
+		if f.KeepsNull != (f.JSONName != "tags") {
+			t.Errorf("PostRegistriesTestAnswer.* gave %s KeepsNull %v", f.JSONName, f.KeepsNull)
 		}
 	}
 	if _, err := FromSpec(config.Service{Name: "dock", Package: "dock", Naming: config.OperationIDNaming, Auth: "APIKey", KeepNull: []string{"Ghost.*"}}, spec, nil, nil); err == nil || !strings.Contains(err.Error(), "KeepNull names Ghost.*, a record the document does not have") {

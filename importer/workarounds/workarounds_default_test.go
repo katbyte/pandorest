@@ -546,7 +546,8 @@ func TestPropertiesInAnswers(t *testing.T) {
 		spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Inline", "version": "1"}, "paths": {
   "/Activity": {"get": {"operationId": "GetActivity", "responses": {"200": {"content": {"application/json": {"schema": {"type": "object", "properties": {
     "events": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "integer"}}}}, "latest": {"$ref": "#/components/schemas/Thing"}}}}}}}}},
-  "/Things": {"get": {"operationId": "GetThings", "responses": {"200": {"content": {"application/json": {"schema": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "integer"}}}}}}}}}},
+  "/Things": {"get": {"operationId": "GetThings", "responses": {"200": {"content": {"application/json": {"schema": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "integer"}}}}}}}}},
+    "put": {"operationId": "PutThings", "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"ownerId": {"type": "integer"}, "latest": {"$ref": "#/components/schemas/Thing"}}}}}}, "responses": {"200": {}}}},
   "/Ping": {"get": {"operationId": "Ping", "responses": {"200": {}}}}},
   "components": {"schemas": {"Thing": {"type": "object", "properties": {"id": {"type": "integer"}}}}}}`))
 		if err != nil {
@@ -641,6 +642,26 @@ func TestPropertiesInAnswers(t *testing.T) {
 	}
 	if err := workarounds.AddNulls(spec, "Thing.id"); err == nil || err.Error() != "Thing.id may be null now" {
 		t.Errorf("a field that may be null now = %v", err)
+	}
+
+	// a field of a body a call sends, by its place in that body
+	spec = load()
+	sent := workarounds.UndeclaredSentNulls(about("sent-nulls", "a null clears a field the document says is never null"), "PUT /Things ownerId")
+	if err := sent.Apply(spec); err != nil {
+		t.Fatal(err)
+	}
+	if !spec.Operation("PUT", "/Things").RequestBody.Content["application/json"].Schema.Properties["ownerId"].Nullable {
+		t.Error("UndeclaredSentNulls left a field not nullable")
+	}
+	for field, want := range map[string]string{
+		"PUT /Things ownerId":   "PUT /Things ownerId may be null now",
+		"PUT /Things latest.id": "PUT /Things latest.id: the body reaches the schema Thing before id, so name Thing instead",
+		"GET /Things id":        "GET /Things declares no JSON body",
+		"Thing.id":              `"Thing.id" is not a place in what a call sends, as "PUT /path field"`,
+	} {
+		if err := workarounds.AddSentNulls(spec, field); err == nil || err.Error() != want {
+			t.Errorf("%s = %v, want %q", field, err, want)
+		}
 	}
 
 	spec = load()

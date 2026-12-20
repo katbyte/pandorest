@@ -59,7 +59,7 @@ A call made with `client.HandBackRedirects(ctx)` follows none, for a download th
 
 ## Errors
 
-An error for an undocumented status is a `*client.StatusError`, with the server's words kept apart as `Messages`. `client.StatusCode` and `Messages` read one out of an error, and `IsNotFound`, `IsUnauthorized`, `IsForbidden`, `IsBadRequest` (400 or 422), `IsConflict`, `IsTooManyRequests` and `IsServerError` say which it is. The types package of a grouped layout offers each under its own name. `client.ErrorBody[T](err)` reads the whole body as a type of the caller's own, and `client.MessagesIn("error", "message")` is a `Messages` for a server that says what went wrong in members of those names, or in short plain text.
+An error for an undocumented status is a `*client.StatusError`, with the server's words kept apart as `Messages`. `client.StatusCode` and `Messages` read one out of an error, and `IsNotFound`, `IsUnauthorized`, `IsForbidden`, `IsBadRequest` (400 or 422), `IsConflict`, `IsTooManyRequests` and `IsServerError` say which it is. The types package of a grouped layout offers each under its own name. `client.ErrorBody[T](err)` reads the whole body as a type of the caller's own, and `client.MessagesIn("error", "message")` is a `Messages` for a server that says what went wrong in members of those names, in each record of a list, or in short plain text.
 
 A service that answers 200 to everything and says in the body whether the call worked declares `Outcome` in its own file. Such a call returns a `*client.OutcomeError` with the answer still decoded, and `client.OutcomeValue(err)` is the value to branch on.
 

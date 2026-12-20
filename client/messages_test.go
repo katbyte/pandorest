@@ -9,8 +9,8 @@ import (
 	"github.com/katbyte/pandorest/client"
 )
 
-// What a server said went wrong is read from the members named, in order and once each, from a list or a record of them by name, or
-// from short plain text; a page, a list of records and an empty body say nothing.
+// What a server said went wrong is read from the members named, in order and once each, from a list or a record of them by name, from
+// each record of a list (the *arr's failed checks), or from short plain text; a page and an empty body say nothing.
 func TestMessagesIn(t *testing.T) {
 	t.Parallel()
 
@@ -23,9 +23,12 @@ func TestMessagesIn(t *testing.T) {
 		`"Unauthorized"`:                                                      {"Unauthorized"},
 		"Forbidden\n":                                                         {"Forbidden"},
 		"<html><body>Bad Gateway</body></html>":                               nil,
-		`[{"propertyName": "x"}]`:                                             nil,
-		`{"other": "x"}`:                                                      nil,
-		"  ":                                                                  nil,
+		`[{"propertyName": "Path", "message": "Path does not exist"}, {"message": "Path does not exist"}, {"error": "Too long"}]`: {"Path does not exist", "Too long"},
+		`["one", "two"]`:          {"one", "two"},
+		`[{"propertyName": "x"}]`: nil,
+		`[]`:                      nil,
+		`{"other": "x"}`:          nil,
+		"  ":                      nil,
 	} {
 		if got := read([]byte(body)); !slices.Equal(got, want) {
 			t.Errorf("%q = %q, want %q", body, got, want)
