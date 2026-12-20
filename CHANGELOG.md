@@ -1,4 +1,4 @@
-## Unreleased
+## v0.17.0 (2026-12-19)
 
 - **Reading an answer that was let go now fails and says why.** Before, it read as empty; `client.KeepAnswers(ctx)` keeps it.
 - **A queued command reads back as its own type.** Set `Body` on `Commands`, then call `As<Name>Command()`.
