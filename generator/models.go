@@ -131,6 +131,7 @@ func (g *gen) modelFile(m *definitions.Model) string {
 		b.WriteString(g.accessors(m))
 		b.WriteString(g.commandReaders(m))
 		b.WriteString(g.settingHelpers(m))
+		b.WriteString(g.copyMethods(m))
 	}
 
 	return g.fileHeader(b.String())
@@ -157,9 +158,9 @@ func (g *gen) settingHelpers(m *definitions.Model) string {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n// %s is the one of the settings with the name, ignoring case, or nil.\n", named)
+	fmt.Fprintf(&b, "\n// %s is the one of the settings with the name, ignoring case and underscores, or nil.\n", named)
 	fmt.Fprintf(&b, "func %s(settings []%s, name string) *%s {\n\tfor i := range settings {\n", named, m.Name, m.Name)
-	fmt.Fprintf(&b, "\t\tif strings.EqualFold(settings[i].%s, strings.TrimSpace(name)) {\n\t\t\treturn &settings[i]\n\t\t}\n\t}\n\n\treturn nil\n}\n", name)
+	fmt.Fprintf(&b, "\t\tif client.SameSetting(settings[i].%s, name) {\n\t\t\treturn &settings[i]\n\t\t}\n\t}\n\n\treturn nil\n}\n", name)
 
 	for _, reader := range []struct{ suffix, says, returns, call, none string }{
 		{"Text", "as text, \"\" when it has none", "string", "SettingText", `""`},

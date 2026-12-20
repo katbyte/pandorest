@@ -38,6 +38,10 @@ func TestNullable(t *testing.T) {
 	if v, ok := got.Name.Get(); !ok || v != "" || got.Name.IsNull() {
 		t.Errorf("an empty value read as %+v", got.Name)
 	}
+
+	if !NullIfZero("").IsNull() || !NullIfZero(0).IsNull() || NullIfZero("x").Value() != "x" || NullIfZero(3).IsNull() {
+		t.Error("NullIfZero does not send a zero as null and a value as itself")
+	}
 	if v, ok := got.Always.Get(); !ok || v != 7 {
 		t.Errorf("a number read as %+v", got.Always)
 	}

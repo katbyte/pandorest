@@ -1,6 +1,7 @@
 package workarounds_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -536,8 +537,8 @@ func TestDeclaredSchemasAndAlsoAnswers(t *testing.T) {
 	}
 }
 
-// A field is added to a record the document declares in place in an answer, named by the operation and where in its answer it sits, and the
-// plain forms do the same inside a workaround of a repository's own.
+// A field is added to a record the document declares in place in an answer, and a field left open there is given a shape, each named by
+// the operation and where in its answer it sits; the plain forms do the same inside a workaround of a repository's own.
 func TestPropertiesInAnswers(t *testing.T) {
 	t.Parallel()
 
@@ -585,6 +586,61 @@ func TestPropertiesInAnswers(t *testing.T) {
 		if err == nil || err.Error() != tc.want {
 			t.Errorf("%s = %v, want %q", tc.where, err, tc.want)
 		}
+	}
+
+	spec = load()
+	shapes := workarounds.DeclaredShapes(about("inline-shapes", "answers declare records of nothing"), map[string]*openapi.Schema{
+		"GET /Things []":         {Type: openapi.TypeObject, Description: "a thing", AdditionalProperties: json.RawMessage(`{"type": "string"}`)},
+		"GET /Activity events[]": {Type: openapi.TypeObject},
+	})
+	if err := shapes.Apply(spec); err == nil || err.Error() != "GET /Activity events[] has a shape now" {
+		t.Errorf("a shape for a record with fields = %v", err)
+	}
+
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Open", "version": "1"}, "paths": {
+  "/Labels": {"get": {"operationId": "GetLabels", "responses": {"200": {"content": {"application/json": {"schema": {"type": "object", "properties": {
+    "counts": {"type": "object", "description": "the counts"}, "names": {"type": "array", "items": {"type": "object"}}}}}}}}}},
+  "/Deploy": {"post": {"operationId": "Deploy", "responses": {"200": {"content": {"application/json": {"schema": {"type": "object"}}}}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := &openapi.Schema{Type: openapi.TypeObject, AdditionalProperties: json.RawMessage(`{"type": "string"}`)}
+	named := &openapi.Schema{Type: openapi.TypeObject, Description: "a name", Properties: map[string]*openapi.Schema{"name": text()}}
+	if err := workarounds.AddShapes(spec, map[string]*openapi.Schema{"GET /Labels counts": byName, "GET /Labels names[]": named, "POST /Deploy": named}); err != nil {
+		t.Fatal(err)
+	}
+	labels := spec.Operation("GET", "/Labels").Responses["200"].Content["application/json"].Schema
+	if counts := labels.Properties["counts"]; string(counts.AdditionalProperties) != `{"type": "string"}` || counts.Description != "the counts" {
+		t.Errorf("GET /Labels counts = %+v, want a map of text keeping its description", counts)
+	}
+	if item := labels.Properties["names"].Items; item.Properties["name"] == nil || item.Description != "a name" {
+		t.Errorf("GET /Labels names[] = %+v", item)
+	}
+	if deployed := spec.Operation("POST", "/Deploy").Responses["200"].Content["application/json"].Schema; deployed.Properties["name"] == nil {
+		t.Errorf("POST /Deploy = %+v", deployed)
+	}
+
+	for field, want := range map[string]string{
+		"GET /Labels counts": "GET /Labels counts has a shape now",
+		"GET /Labels gone":   "GET /Labels gone: the answer has nothing at gone",
+		"Labels":             `"Labels" is not <schema>.<property> or a place in an answer`,
+	} {
+		if err := workarounds.AddShapes(spec, map[string]*openapi.Schema{field: named}); err == nil || err.Error() != want {
+			t.Errorf("%s = %v, want %q", field, err, want)
+		}
+	}
+
+	// a field the server sends null in, by its record or its place in an answer
+	spec = load()
+	nulls := workarounds.UndeclaredNulls(about("inline-nulls", "the server sends null where the document says it never does"), "Thing.id", "GET /Activity events[].id")
+	if err := nulls.Apply(spec); err != nil {
+		t.Fatal(err)
+	}
+	if !spec.Components.Schemas["Thing"].Properties["id"].Nullable || !spec.Operation("GET", "/Activity").Responses["200"].Content["application/json"].Schema.Properties["events"].Items.Properties["id"].Nullable {
+		t.Error("UndeclaredNulls left a field not nullable")
+	}
+	if err := workarounds.AddNulls(spec, "Thing.id"); err == nil || err.Error() != "Thing.id may be null now" {
+		t.Errorf("a field that may be null now = %v", err)
 	}
 
 	spec = load()

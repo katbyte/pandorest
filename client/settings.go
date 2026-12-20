@@ -61,6 +61,13 @@ func SettingValue(kind string, choices []Choice, v any) (any, error) {
 	return v, nil
 }
 
+// SameSetting says whether a setting's name is the one asked for, ignoring case and underscores, so api_key finds apiKey.
+func SameSetting(name, asked string) bool {
+	plain := func(s string) string { return strings.ReplaceAll(strings.TrimSpace(s), "_", "") }
+
+	return strings.EqualFold(plain(name), plain(asked))
+}
+
 // SettingText is a setting's value as text: "" when it has none, and a number as it would be typed.
 func SettingText(v any) string {
 	switch x := v.(type) {

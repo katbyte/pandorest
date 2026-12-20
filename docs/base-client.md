@@ -35,10 +35,13 @@ var service = client.Service{
 | `Messages`, `Note` | an error shows the start of what the server sent |
 | `SendDateAs` | every date parameter goes out in the service's first layout |
 | `Outcome` | a 200 is an answer, whatever its body says |
+| `AnswerIn` | an answer is read as it is, not from inside a wrapper such as Proxmox's `data` |
 
 ## New and the credential
 
-The generated `New(baseURL, token, opts...)` wraps the token in the authorizer `Auth` names (`client.APIKey` for a key in `X-Api-Key`, `client.Bearer` for a bearer token) and passes the options on. `client.WithLog`, `WithTransport`, `WithRetry` and `WithCookies` are what the application using the package decides. A service that calls its credential something else says so with `Credential` (`"API key"` makes it `New(baseURL, apiKey, opts...)`), and words New's documentation with `NewDoc`. One that takes its credential in a way of its own writes the authorizer in the same file and gives its config a `Client` source whose `New` uses it.
+The generated `New(baseURL, token, opts...)` wraps the token in the authorizer `Auth` names (`client.APIKey` for a key in `X-Api-Key`, `client.Bearer` for a bearer token, `client.PBSToken` and `client.PVEToken` for a Proxmox API token) and passes the options on. `client.WithLog`, `WithTransport`, `WithTLS`, `WithRetry` and `WithCookies` are what the application using the package decides. `client.WithTLS(config)` with `httpc.Certificate{Fingerprint: "AB:CD:…"}.TLS()` trusts a server with a certificate of its own, as Proxmox has. A service that calls its credential something else says so with `Credential` (`"API key"` makes it `New(baseURL, apiKey, opts...)`), and words New's documentation with `NewDoc`. One that takes its credential in a way of its own writes the authorizer in the same file and gives its config a `Client` source whose `New` uses it.
+
+A program acting as another account for some calls makes a client for it with `c.Client.As(authorizer)`, which shares the connection.
 
 A value the client must never repeat is kept out of every error it makes: the credential, and any more named with `client.WithSecrets`, read `***` wherever they would appear. A value shorter than six characters is left as it is. The generated `TestNew` proves it on a refusal that echoes the token.
 
@@ -52,9 +55,11 @@ What happens to a redirect is the document's to say, operation by operation:
 | a redirect and no 2xx (a login that sends its caller on) | the answer: handed back unfollowed |
 | a redirect beside a 2xx | on the way to the answer: followed, the credentials staying on the server's host |
 
+A call made with `client.HandBackRedirects(ctx)` follows none, for a download that may send its caller to a `magnet:` link: the redirect is its error, and `client.RedirectTo(err)` says where it points.
+
 ## Errors
 
-An error for an undocumented status is a `*client.StatusError`, with the server's words kept apart as `Messages`. `client.StatusCode` and `Messages` read one out of an error, and `IsNotFound`, `IsUnauthorized`, `IsForbidden`, `IsBadRequest` (400 or 422), `IsConflict`, `IsTooManyRequests` and `IsServerError` say which it is. The types package of a grouped layout offers each under its own name.
+An error for an undocumented status is a `*client.StatusError`, with the server's words kept apart as `Messages`. `client.StatusCode` and `Messages` read one out of an error, and `IsNotFound`, `IsUnauthorized`, `IsForbidden`, `IsBadRequest` (400 or 422), `IsConflict`, `IsTooManyRequests` and `IsServerError` say which it is. The types package of a grouped layout offers each under its own name. `client.ErrorBody[T](err)` reads the whole body as a type of the caller's own, and `client.MessagesIn("error", "message")` is a `Messages` for a server that says what went wrong in members of those names, or in short plain text.
 
 A service that answers 200 to everything and says in the body whether the call worked declares `Outcome` in its own file. Such a call returns a `*client.OutcomeError` with the answer still decoded, and `client.OutcomeValue(err)` is the value to branch on.
 
@@ -70,11 +75,13 @@ A server that shows a secret only to some callers sends the rest a placeholder, 
 
 ## An answer read raw
 
-A JSON answer is read whole, then let go once it is decoded into `Answer`, so a large one is not held twice. Text is short, and kept. A caller that also reads `HttpResponse.Body` passes `client.KeepAnswers(ctx)`, as the sweep does; without it, that read fails and says so.
+A JSON answer is read whole, then let go once it is decoded into `Answer`, so a large one is not held twice. Text is short, and kept. A caller that also reads `HttpResponse.Body` passes `client.KeepAnswers(ctx)`, as the sweep does; without it, that read fails and says so. One that wants only a few fields of a big answer passes `client.AnswerInto(ctx, &own)`, which reads the answer into its own record and leaves `Answer` empty. `client.Record(c.GetMovie(ctx, id))` is the record a call answered, or its error, and `client.ReadStart(body, n)` the start of a file answer and its whole length.
 
 ## A long list
 
 A list of big records at the top of an answer, or in a field of the record that is the answer, is counted before it is read and made that size, so it is not copied over and over as it grows. Ten thousand sparse Emby items read in a quarter of the memory and half the time.
+
+A very big list can be read as it arrives, so its text is never held whole. Pass `client.ListInto(ctx, &items)` to fill your own slice, or `client.EachItem(ctx, func(item T) error {…})` to handle one item at a time and keep none. For a list inside a record, name where it sits: `client.ListInto(ctx, &items, "Items")`. The rest of the answer is still read into `Answer`, with the list left empty. A 105 MB list of 20,000 records peaks at 197 MB rather than 374 MB, at twice the time, so use it only where a list is big. It is for a list answered at once, not one read page by page, and not with `KeepAnswers`.
 
 A JSON-RPC connection decodes its own answers, so it asks for the same: `client.ReadAnswer(data, into)` in place of `json.Unmarshal`, or `client.ReadWhatFits`. An answer comes inside an envelope, and reading the envelope's `result` as a `json.RawMessage` copies it whole. `client.Member(frame, "result")` hands over that part of the frame uncopied; decode the envelope's other fields first, which refuses a frame that is not JSON.
 
@@ -84,7 +91,7 @@ One value the model types wrongly (a record where it has text) fails the whole a
 
 ## A field sent as null
 
-A server that clears a value when it is sent null needs a field that can say so. A service that sets `SendNull` holds such fields as `client.Nullable[T]`: the zero is left out, `client.Null[T]()` is null and `client.NullableOf(v)` is a value, its zero included. Read back, `Get()` hands over the value and whether there is one, `Value()` the value or the zero, and `IsNull()` says the server sent null.
+A server that clears a value when it is sent null needs a field that can say so. A service that sets `SendNull` holds such fields as `client.Nullable[T]`: the zero is left out, `client.Null[T]()` is null and `client.NullableOf(v)` is a value, its zero included; `client.NullIfZero(v)` is null for the zero and a value otherwise. Read back, `Get()` hands over the value and whether there is one, `Value()` the value or the zero, and `IsNull()` says the server sent null.
 
 ## A base client of the repository's own
 

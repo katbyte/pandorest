@@ -891,6 +891,20 @@ func TestKeepNull(t *testing.T) {
 		t.Errorf("PostRegistriesTestAnswer.authenticated = %+v, want kept", f)
 	}
 
+	// a whole record, every field a pointer can keep
+	svc, err = FromSpec(config.Service{Name: "dock", Package: "dock", Naming: config.OperationIDNaming, Auth: "APIKey", KeepNull: []string{"PostRegistriesTestAnswer.*"}}, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range svc.Models()["PostRegistriesTestAnswer"].Fields {
+		if !f.KeepsNull {
+			t.Errorf("PostRegistriesTestAnswer.* left %s", f.JSONName)
+		}
+	}
+	if _, err := FromSpec(config.Service{Name: "dock", Package: "dock", Naming: config.OperationIDNaming, Auth: "APIKey", KeepNull: []string{"Ghost.*"}}, spec, nil, nil); err == nil || !strings.Contains(err.Error(), "KeepNull names Ghost.*, a record the document does not have") {
+		t.Errorf("KeepNull Ghost.*: err = %v", err)
+	}
+
 	for keep, want := range map[string]string{
 		"Item.Ghost":                       "KeepNull names Item.Ghost, a field the document does not have",
 		"Ghost.Id":                         "KeepNull names Ghost.Id, a field the document does not have",
@@ -1037,6 +1051,40 @@ func TestImportJSONRPCFromFile(t *testing.T) {
 	}
 	if g := find(svc.Groups, func(g definitions.Group) bool { return g.Name == "Pool" }); g == nil {
 		t.Errorf("Import of a methods file: no Pool group among %d groups", len(svc.Groups))
+	}
+}
+
+// A Proxmox server's apidoc.js, vendored as <name>-apidoc-<version>.json, is read by the proxmox loader: each call is named by its path
+// under /api2/json and grouped by the path's first part.
+func TestImportProxmoxFromFile(t *testing.T) {
+	t.Parallel()
+
+	const apidoc = `var apiSchema = [{"path": "/nodes", "info": {"GET": {"description": "Nodes.", "returns": {"type": "array", "items": {"type": "object", "properties": {"node": {"type": "string"}}}}}},
+  "children": [{"path": "/nodes/{node}/tasks", "info": {"GET": {"description": "Tasks.", "parameters": {"properties": {"node": {"type": "string"}, "limit": {"type": "integer", "optional": 1}}}, "returns": {"type": "null"}}}}]}];`
+	root := t.TempDir()
+	cfg := config.Service{Name: "pbs", Package: "pbs", Naming: config.PathNaming, PathPrefix: "/api2/json", Document: config.ProxmoxDocument}.In(root)
+	if err := os.MkdirAll(filepath.Join(root, config.DefaultDir), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, config.DefaultDir, "pbs-apidoc-4.0.json"), []byte(apidoc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := cfg.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svc, err := Import(cfg, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(svc.Operations()))
+	for _, o := range svc.Operations() {
+		names = append(names, o.Name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"GetNodes", "GetNodesByNodeTasks"}) || find(svc.Groups, func(g definitions.Group) bool { return g.Name == "Nodes" }) == nil {
+		t.Errorf("Import of an apidoc: operations %q, groups %d", names, len(svc.Groups))
 	}
 }
 

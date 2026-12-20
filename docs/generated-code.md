@@ -78,7 +78,7 @@ all.Items        // every page
 - A `Complete` pager asks for the page size the options give and stops on an empty or short page, or at the total. `Each` walks the same pages as a `range` over `iter.Seq2[Item, error]`, so a loop that stops asks for no page more.
 - A record with a `Name` and an `Id` has `GetName()` and `GetId()`, so code that handles records of several types takes them through one interface.
 - An answer the document gives no shape to is `json.RawMessage`. `client.Decode[T](raw)` reads it into a type of the caller's own, and `client.DecodeStrict[T]` fails naming a key the type has no field for.
-- A tool that edits a record by name turns it into a map with `client.ToMap(v)` and back with `client.FromMap[T](values)`, which refuses a name the record does not have and lists those it has, as `client.Names[T]()` does.
+- A tool that edits a record by name turns it into a map with `client.ToMap(v)` and back with `client.FromMap[T](values)`, which refuses a name the record does not have and lists those it has, as `client.Names[T]()` does. JSON leaves a value at rest out, so `client.Whole[T](values)` puts each single value back, a switch off as false, and `client.PlainNames[T]()` lists them.
 
 ## A call
 

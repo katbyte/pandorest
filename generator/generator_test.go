@@ -207,6 +207,83 @@ func TestAcceptOption(t *testing.T) {
 	}
 }
 
+// A service whose server wraps every answer makes its client read through the wrapper, and its tests answer inside it, and pass.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestAnswerIn(t *testing.T) {
+	spec, err := openapi.Parse([]byte(miniSpec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := importer.FromSpec(miniConfig, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := generateInModule(t, svc, generator.Options{AnswerIn: "data"})
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	if made := read(t, dir, "client.go"); !strings.Contains(made, `client.Service{}.AnswersIn("data").New(baseURL,`) {
+		t.Errorf("client.go does not read through the wrapper:\n%s", made)
+	}
+	if helpers := read(t, dir, "client_test.go"); !strings.Contains(helpers, "body = `{\"data\": ` + body + `}`") {
+		t.Errorf("the canned server does not wrap its answers:\n%s", helpers)
+	}
+}
+
+// An operation the config makes its options from another's gets a copy of every option the two share, which builds; a pair that cannot be
+// copied fails the generation naming it.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestOptionsFrom(t *testing.T) {
+	load := func(params ...workarounds.Param) *definitions.Service {
+		t.Helper()
+
+		spec, err := openapi.Parse([]byte(miniSpec))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range params {
+			if err := workarounds.AddParameters(spec, []string{"GET /Search"}, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		svc, err := importer.FromSpec(miniConfig, spec, []string{"mini-search"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return svc
+	}
+	userID := workarounds.Param{Name: "userId", In: openapi.InQuery, Type: openapi.TypeString}
+	limit := workarounds.Param{Name: "limit", In: openapi.InQuery, Type: openapi.TypeInteger}
+
+	dir := generateInModule(t, load(userID, limit), generator.Options{OptionsFrom: map[string]string{"Search": "GetItems"}})
+	goTool(t, dir, "vet")
+
+	if search := read(t, dir, "items_method_search.go"); !strings.Contains(search, "func (o GetItemsOptions) ForSearch() SearchOptions {\n\treturn SearchOptions{\n\t\tUserId: o.UserId,\n\t\tLimit:  o.Limit,\n\t}\n}") {
+		t.Errorf("Search has no copy from GetItems' options:\n%s", search)
+	}
+
+	kind := workarounds.Param{Name: "kind", In: openapi.InQuery, Type: openapi.TypeString}
+	for _, c := range []struct {
+		params   []workarounds.Param
+		op, from string
+		want     string
+	}{
+		{nil, "Ghost", "GetItems", "OptionsFrom names Ghost, an operation the document does not have"},
+		{nil, "Search", "Ghost", "OptionsFrom makes Search's options from Ghost, an operation the document does not have"},
+		{nil, "Search", "GetKeys", "OptionsFrom names Search from GetKeys, and one of them takes no options"},
+		{nil, "Search", "GetItems", "OptionsFrom names Search from GetItems, which share no options"},
+		{[]workarounds.Param{kind}, "Search", "GetItems", "OptionsFrom makes Search's options from GetItems's, but Kind is string in one and Kind in the other"},
+	} {
+		if _, err := generator.Render(load(c.params...), generator.Options{ClientImport: testClient, OptionsFrom: map[string]string{c.op: c.from}}); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s from %s: err = %v, want containing %q", c.op, c.from, err, c.want)
+		}
+	}
+}
+
 // An operation whose answer is text read whole holds it in its model as it
 // was sent, asks for its type, and has a test that sends text labelled JSON.
 //
@@ -635,6 +712,8 @@ func TestGenerateOwnClient(t *testing.T) {
 	}
 	if doc := read(t, dir, "doc.go"); strings.Contains(doc, "Complete") {
 		t.Errorf("a service with no lists documents paging:\n%s", doc)
+	} else if !strings.Contains(doc, "// whose context is client.KeepAnswers(ctx) keeps it.") {
+		t.Errorf("doc.go does not say a decoded answer's body is let go, nor how to keep it:\n%s", doc)
 	}
 
 	goTool(t, dir, "vet")
@@ -959,7 +1038,7 @@ func TestSettings(t *testing.T) {
 		{Name: "enabled", Type: "checkbox", Value: false},
 		{Name: "notes", Type: "info"},
 	}
-	if FieldText(fields, " BASEURL ") != "http://a" || FieldText(fields, "missing") != "" || FieldText(fields, "seedRatio") != "1.5" {
+	if FieldText(fields, " BASEURL ") != "http://a" || FieldText(fields, "base_url") != "http://a" || FieldText(fields, "missing") != "" || FieldText(fields, "seedRatio") != "1.5" {
 		t.Error("FieldText does not read the value as text")
 	}
 	if n, ok := FieldNumber(fields, "seedRatio"); !ok || n != 1.5 {
@@ -1644,6 +1723,100 @@ func callDefinitions(t *testing.T, patches ...workarounds.Workaround) *definitio
 	}
 
 	return svc
+}
+
+// A record the config copies into a smaller one gets a copy of every field they share, records and lists of records in them copied
+// the same way, a field of another type left out and named; a pair that cannot be copied fails the generation.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestCopiesTo(t *testing.T) {
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Shelf", "version": "1"}, "paths": {
+    "/big": {"get": {"operationId": "GetBig", "tags": ["Items"], "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Big"}}}}}}},
+    "/small": {"get": {"operationId": "GetSmall", "tags": ["Items"], "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Small"}}}}}}}},
+  "components": {"schemas": {
+    "Big": {"type": "object", "properties": {"id": {"type": "string"}, "size": {"type": "integer"}, "kind": {"type": "integer"}, "extra": {"type": "string"}, "share": {"$ref": "#/components/schemas/BigMedia"},
+      "media": {"$ref": "#/components/schemas/BigMedia"}, "tracks": {"type": "array", "items": {"$ref": "#/components/schemas/BigTrack"}}}},
+    "Small": {"type": "object", "properties": {"id": {"type": "string"}, "size": {"type": "integer"}, "kind": {"type": "string"}, "own": {"type": "string"}, "share": {},
+      "media": {"$ref": "#/components/schemas/SmallMedia"}, "tracks": {"type": "array", "items": {"$ref": "#/components/schemas/SmallTrack"}}}},
+    "BigMedia": {"type": "object", "properties": {"title": {"type": "string"}, "narrator": {"type": "string"}}},
+    "SmallMedia": {"type": "object", "properties": {"title": {"type": "string"}}},
+    "BigTrack": {"type": "object", "properties": {"index": {"type": "integer"}, "path": {"type": "string"}}},
+    "SmallTrack": {"type": "object", "properties": {"index": {"type": "integer"}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := importer.FromSpec(config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "Bearer"}, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := generateInModule(t, svc, generator.Options{CopiesTo: map[string]string{"Big": "Small"}})
+	check := `package mini
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestBigToSmall(t *testing.T) {
+	t.Parallel()
+
+	share := &BigMedia{Title: "s"}
+	big := Big{Id: "a", Size: 3, Kind: 2, Extra: "x", Share: share, Media: &BigMedia{Title: "t", Narrator: "n"}, Tracks: []BigTrack{{Index: 1, Path: "p"}}}
+	want := Small{Id: "a", Size: 3, Share: share, Media: &SmallMedia{Title: "t"}, Tracks: []SmallTrack{{Index: 1}}}
+	if got := big.ToSmall(); !reflect.DeepEqual(got, want) {
+		t.Errorf("ToSmall = %+v, want %+v", got, want)
+	}
+	if got := (Big{Id: "a"}).ToSmall(); got.Media != nil || got.Tracks != nil || got.Share != nil {
+		t.Errorf("an empty record's copy = %+v", got)
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "copies_check_test.go"), []byte(check), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	if big := read(t, dir, "items_model_big.go"); !strings.Contains(big, "// ToSmall is the record as a Small: every field they share, records in them copied too.\n// Left out, being of another type: Kind.\nfunc (m Big) ToSmall() Small {") {
+		t.Errorf("Big's copy does not say what it leaves out:\n%s", big)
+	}
+
+	for pair, want := range map[[2]string]string{
+		{"Big", "Ghost"}:      "CopiesTo names Ghost, which is not a record the package has",
+		{"Big", "Big"}:        "CopiesTo copies Big into itself",
+		{"Big", "SmallMedia"}: "CopiesTo copies Big into SmallMedia, which share no fields",
+	} {
+		if _, err := generator.Render(svc, generator.Options{ClientImport: testClient, CopiesTo: map[string]string{pair[0]: pair[1]}}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("CopiesTo %s: %s: err = %v, want containing %q", pair[0], pair[1], err, want)
+		}
+	}
+}
+
+// A service of calls whose config asks for it says by name whether a call reads, from the same flags as Operations; a service of
+// requests is refused it.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestIsRead(t *testing.T) {
+	dir := generateInModule(t, callDefinitions(t), generator.Options{IsRead: true})
+	check := "package truenas\n\nimport \"testing\"\n\nfunc TestIsReadByName(t *testing.T) {\n\tt.Parallel()\n\n\tif !IsRead(\"pool.query\") || IsRead(\"pool.create\") || IsRead(\"pool.unknown\") {\n\t\tt.Error(\"IsRead does not follow Operations\")\n\t}\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "isread_check_test.go"), []byte(check), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	spec, err := openapi.Parse([]byte(miniSpec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := importer.FromSpec(miniConfig, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := generator.Render(svc, generator.Options{ClientImport: testClient, IsRead: true}); err == nil || !strings.Contains(err.Error(), "IsRead is for a service of calls") {
+		t.Errorf("IsRead on a service of requests = %v", err)
+	}
 }
 
 // A service of JSON-RPC methods generates a method per call that hands the method's name and its arguments, in order and

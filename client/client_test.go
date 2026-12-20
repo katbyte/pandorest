@@ -2,6 +2,7 @@ package client_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -274,6 +275,82 @@ func TestText(t *testing.T) {
 	}
 	if again, _ := io.ReadAll(resp.Body); string(again) != " /media\n" {
 		t.Errorf("the body read again = %q", again)
+	}
+}
+
+// A server that wraps every answer is read straight through the member it puts the answer in, and an answer without one says so.
+func TestAnswerIn(t *testing.T) {
+	t.Parallel()
+
+	wraps := client.Service{Name: "Proxmox", AnswerIn: "data"}
+	for body, want := range map[string]string{`{"data": {"Name": "a"}}`: "a", `{"data": null}`: "", `{"errors": {}}`: ""} {
+		c, _ := serve(t, wraps, client.Bearer("token"), answer(http.StatusOK, body))
+		resp, err := execute(t, c, get("/nodes"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var got struct{ Name string }
+		err = resp.Unmarshal(&got)
+		switch {
+		case body == `{"errors": {}}`:
+			if err == nil || !strings.Contains(err.Error(), `GET /nodes: the answer has no "data", which is where this server puts what it answers`) {
+				t.Errorf("%s: %v", body, err)
+			}
+		case err != nil || got.Name != want:
+			t.Errorf("%s = %+v, %v", body, got, err)
+		}
+	}
+}
+
+// A client for another credential sends it on the same connection and hides it from errors; a call can read its answer into the
+// caller's own record, and hand back a redirect it would have followed.
+func TestAsAnswerIntoAndHandBack(t *testing.T) {
+	t.Parallel()
+
+	c, got := serve(t, arr, client.APIKey("secret"), func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/download" {
+			http.Redirect(w, r, "magnet:?xt=urn:btih:abc", http.StatusFound)
+			return
+		}
+		_, _ = io.WriteString(w, `{"Name": "a", "Size": 9}`)
+	})
+
+	other := c.As(client.APIKey("other-key"))
+	if _, err := execute(t, other, get("/items")); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := got.last(t); r.Header.Get("X-Api-Key") != "other-key" || other.HTTPClient != c.HTTPClient {
+		t.Errorf("As sent %q, sharing the connection %v", r.Header.Get("X-Api-Key"), other.HTTPClient == c.HTTPClient)
+	}
+	if _, err := execute(t, c, get("/items")); err != nil {
+		t.Fatal(err)
+	} else if r, _ := got.last(t); r.Header.Get("X-Api-Key") != "secret" {
+		t.Errorf("the first client now sends %q", r.Header.Get("X-Api-Key"))
+	}
+
+	var own struct{ Name string }
+	ctx := client.AnswerInto(t.Context(), &own)
+	req, err := c.NewRequest(ctx, get("/items"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := req.Execute(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var generated struct{ Name string }
+	if err := resp.Unmarshal(&generated); err != nil || own.Name != "a" || generated.Name != "" {
+		t.Errorf("AnswerInto read %+v, the call's own %+v, %v", own, generated, err)
+	}
+
+	ctx = client.HandBackRedirects(t.Context())
+	req, err = c.NewRequest(ctx, get("/download"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := req.Execute(ctx); client.StatusCode(err) != http.StatusFound || client.RedirectTo(err) != "magnet:?xt=urn:btih:abc" {
+		t.Errorf("a redirect handed back = %v, to %q", err, client.RedirectTo(err))
 	}
 }
 
@@ -872,6 +949,14 @@ func TestFileHelpers(t *testing.T) {
 		t.Errorf("ReadAtMost of nothing = %v", err)
 	}
 
+	body = &closing{Reader: strings.NewReader("naïve export")}
+	if start, total, err := client.ReadStart(body, 3); err != nil || string(start) != "na" || total != 13 || !body.closed {
+		t.Errorf("ReadStart through a character = %q of %d, %v, closed %t", start, total, err, body.closed)
+	}
+	if start, total, err := client.ReadStart(&closing{Reader: strings.NewReader("short")}, 10); err != nil || string(start) != "short" || total != 5 {
+		t.Errorf("ReadStart of all of it = %q of %d, %v", start, total, err)
+	}
+
 	for header, want := range map[string]string{`attachment; filename="backup.zip"`: "backup.zip", `attachment; filename*=UTF-8''na%C3%AFve.txt`: "naïve.txt", `inline`: "", ``: "", `garbage;;`: ""} {
 		h := http.Header{}
 		if header != "" {
@@ -957,5 +1042,28 @@ func TestOutcome(t *testing.T) {
 	}
 	if client.OutcomeValue(errors.New("other")) != "" {
 		t.Error("another error has an outcome")
+	}
+}
+
+// A server with a certificate of its own is spoken to when its fingerprint is the one given, and refused when it is not.
+func TestWithTLS(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewTLSServer(answer(http.StatusOK, `{"Name": "a"}`))
+	t.Cleanup(srv.Close)
+	sum := sha256.Sum256(srv.Certificate().Raw)
+
+	for fingerprint, ok := range map[string]bool{httpc.Fingerprint(sum[:]): true, httpc.Fingerprint(make([]byte, sha256.Size)): false} {
+		config, err := httpc.Certificate{Fingerprint: fingerprint}.TLS()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := client.Service{Name: "Proxmox"}.New(srv.URL, client.PBSToken("root@pam!m:secret"), client.WithTLS(config), noWait)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := execute(t, c, get("/version")); (err == nil) != ok {
+			t.Errorf("fingerprint %s: %v, want spoken to %t", fingerprint, err, ok)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -22,8 +23,8 @@ type mapRecord struct {
 	hidden  string
 }
 
-// A record goes to a map by its JSON names and back whole, and a name it does not have or a value of the wrong kind is refused with the names
-// it has.
+// A record goes to a map by its JSON names and back whole; a name it does not have is refused with the names it has, and a value of the
+// wrong kind with what the name takes.
 func TestMaps(t *testing.T) {
 	t.Parallel()
 
@@ -45,12 +46,38 @@ func TestMaps(t *testing.T) {
 		t.Errorf("FromMap = %+v, want %+v", back, want)
 	}
 
-	const names = "(it has: Plain, enabled, hosts, id, port, theme)"
-	if _, err := FromMap[mapRecord](map[string]any{"portt": 1}); err == nil || !strings.Contains(err.Error(), `unknown field "portt"`) || !strings.HasSuffix(err.Error(), names) {
-		t.Errorf("a name the record does not have = %v", err)
+	if back, err := FromMap[mapRecord](map[string]any{"PORT": 1}); err != nil || back.Port != 1 {
+		t.Errorf("a name in other case = %+v, %v", back, err)
 	}
-	if _, err := FromMap[*mapRecord](map[string]any{"port": "high"}); err == nil || !strings.HasSuffix(err.Error(), names) {
-		t.Errorf("a value of the wrong kind = %v", err)
+	for values, want := range map[string]string{
+		`{"portt": 1}`:        `no "portt" (it has: Plain, enabled, hosts, id, port, theme)`,
+		`{"port": "high"}`:    "port takes a whole number, not text",
+		`{"port": 1.5}`:       "port takes a whole number, not 1.5",
+		`{"enabled": "yes"}`:  "enabled takes true or false, not text",
+		`{"hosts": {"a": 1}}`: "hosts takes a list, not a record",
+	} {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(values), &m); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := FromMap[*mapRecord](m); err == nil || err.Error() != want {
+			t.Errorf("FromMap(%s) = %v, want %s", values, err, want)
+		}
+	}
+
+	if empty, err := ToMap((*mapRecord)(nil)); err != nil || empty == nil || len(empty) != 0 {
+		t.Errorf("ToMap of a nil record = %#v, %v, want an empty map", empty, err)
+	}
+
+	if got := PlainNames[mapRecord](); !reflect.DeepEqual(got, []string{"Plain", "enabled", "id", "port", "theme"}) {
+		t.Errorf("PlainNames = %v", got)
+	}
+	values, err = ToMap(mapRecord{Port: 80, Hosts: []string{"a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"Plain": "", "enabled": false, "hosts": []any{"a"}, "id": float64(0), "port": float64(80), "theme": ""}; !reflect.DeepEqual(Whole[mapRecord](values), want) {
+		t.Errorf("Whole = %v, want %v", values, want)
 	}
 	if _, err := ToMap([]int{1}); err == nil || !strings.Contains(err.Error(), "[]int is not a record") {
 		t.Errorf("ToMap of a list = %v", err)
