@@ -10,7 +10,8 @@ import (
 )
 
 // description is a few paths as Proxmox writes them, inside the apidoc.js it publishes: a read said to answer nothing, a list of
-// records written as all of two, a write that takes a body, and a value that is one of several shapes.
+// records written as all of two, a write that takes a body, a value that is one of several shapes, and a read and a write whose values
+// are written as all of several records, one inside another.
 const description = `const apiSchema = [
   {"path": "/nodes", "text": "nodes", "info": {"GET": {"description": "Cluster node index.", "parameters": {"additionalProperties": 0}, "returns": {"type": "null"}}},
    "children": [
@@ -28,7 +29,17 @@ const description = `const apiSchema = [
         "note": {"type": "string", "optional": true},
         "target": {"oneOf": [{"type": "string"}, {"type": "object"}], "optional": 1}}},
         "returns": {"type": "string"}},
-      "DELETE": {"description": "Clear the list.", "parameters": {"properties": {"node": {"type": "string"}}}, "returns": {"type": "null"}}}}]}
+      "DELETE": {"description": "Clear the list.", "parameters": {"properties": {"node": {"type": "string"}}}, "returns": {"type": "null"}}}},
+    {"path": "/nodes/{node}/files", "text": "files", "info": {
+      "GET": {"description": "List a backup's files.", "parameters": {"type": "object", "allOf": [
+        {"type": "object", "additionalProperties": false, "properties": {"node": {"type": "string", "description": "The node."}, "ns": {"type": "string", "optional": 1}}},
+        {"type": "object", "allOf": [
+          {"type": "object", "properties": {"backup-time": {"type": "integer"}}},
+          {"type": "object", "properties": {"backup-id": {"type": "string"}}}]}]},
+        "returns": {"type": "array", "items": {"type": "string"}}},
+      "PUT": {"description": "Note a backup.", "parameters": {"allOf": [
+        {"type": "object", "properties": {"node": {"type": "string"}, "notes": {"type": "string"}}},
+        {"type": "object", "properties": {"ns": {"type": "string", "optional": 1}}}]}, "returns": {"type": "null"}}}}]}
 ];
 
 Ext.onReady(function() {});`
@@ -74,6 +85,20 @@ func TestParse(t *testing.T) {
 	}
 	if emptied := spec.Operation("DELETE", "/api2/json/nodes/{node}/tasks"); emptied.Responses["200"].Content != nil {
 		t.Errorf("a write said to answer nothing answers %+v", emptied.Responses["200"].Content)
+	}
+
+	// values written as all of several records are the call's values all the same (most of Proxmox Backup Server's calls)
+	files := spec.Operation("GET", "/api2/json/nodes/{node}/files")
+	params = params[:0]
+	for _, p := range files.Parameters {
+		params = append(params, p.In+" "+p.Name+" "+p.Schema.Type+map[bool]string{true: " required"}[p.Required])
+	}
+	if want := []string{"path node string required", "query backup-id string required", "query backup-time integer required", "query ns string"}; !slices.Equal(params, want) || files.Parameters[0].Description != "The node." {
+		t.Errorf("GET files takes %q", params)
+	}
+	note := spec.Operation("PUT", "/api2/json/nodes/{node}/files")
+	if body := note.RequestBody.Content["application/json"].Schema; len(note.Parameters) != 1 || len(body.Properties) != 2 || !slices.Equal(body.Required, []string{"notes"}) {
+		t.Errorf("PUT files takes %+v, body %+v", note.Parameters, body)
 	}
 }
 

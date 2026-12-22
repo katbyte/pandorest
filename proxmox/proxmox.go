@@ -197,28 +197,29 @@ func (l *loader) operation(path, verb string, m *method) *openapi.Operation {
 	summary, _, _ := strings.Cut(m.Description, "\n")
 	op := &openapi.Operation{Tags: []string{cmp.Or(group, "index")}, Summary: strings.TrimSpace(summary), Description: m.Description, Responses: map[string]*openapi.Response{}}
 
-	var takes map[string]*schema
+	// read as one record first: Proxmox Backup Server writes most calls' values as all of several records, with none at the top
+	var takes openapi.Schema
 	if m.Parameters != nil {
-		takes = m.Parameters.Properties
+		takes = *l.schema(m.Parameters)
 	}
 
 	named := map[string]bool{}
 	for _, match := range inPath.FindAllStringSubmatch(path, -1) {
 		name := match[1]
 		named[name] = true
-		value := l.schema(takes[name])
-		if takes[name] == nil {
+		value := takes.Properties[name]
+		if value == nil {
 			value = &openapi.Schema{Type: openapi.TypeString}
 		}
 		op.Parameters = append(op.Parameters, &openapi.Parameter{Name: name, In: openapi.InPath, Required: true, Description: value.Description, Schema: value})
 	}
 
 	body := &openapi.Schema{Type: openapi.TypeObject, Properties: map[string]*openapi.Schema{}}
-	for _, name := range openapi.SortedKeys(takes) {
+	for _, name := range openapi.SortedKeys(takes.Properties) {
 		if named[name] {
 			continue
 		}
-		value, required := l.schema(takes[name]), !bool(takes[name].Optional)
+		value, required := takes.Properties[name], slices.Contains(takes.Required, name)
 
 		if verb == http.MethodGet || verb == http.MethodDelete {
 			op.Parameters = append(op.Parameters, &openapi.Parameter{Name: name, In: openapi.InQuery, Required: required, Description: value.Description, Schema: value})

@@ -3,6 +3,7 @@
 - **A list's total may be a 64-bit count in the answer,** as UniFi sends, and the list still gets its pagers.
 - **A record made of others with `allOf` holds every part's fields,** where it was empty.
 - **A record that names its members by a field's value is a choice of them,** as UniFi writes one. `TypedUnions` turns it on.
+- **Fixed: a Proxmox Backup Server call lost the values it takes** where they were written as several records together.
 
 ## v0.18.0 (2026-12-21)
 
