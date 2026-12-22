@@ -92,6 +92,7 @@ Each lives in the repository that vendors its document, beside the MCP server bu
 | Home Assistant 2026.12.1, its web API | `github.com/katbyte/home-assistant-mcp/sdk/homeassistantweb` | [home-assistant-mcp](https://github.com/katbyte/home-assistant-mcp) |
 | ESPHome Device Builder 1.28.2 | `github.com/katbyte/esphome-mcp/sdk/devicebuilder` | [esphome-mcp](https://github.com/katbyte/esphome-mcp) |
 | Technitium DNS Server 15.6.0 | `github.com/katbyte/technitium-mcp/sdk/technitium` | [technitium-mcp](https://github.com/katbyte/technitium-mcp) |
+| Forgejo 15.0.14 | `github.com/katbyte/forgejo-mcp/sdk/forgejo` | [forgejo-mcp](https://github.com/katbyte/forgejo-mcp) |
 
 ## How it works
 
