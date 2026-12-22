@@ -48,6 +48,8 @@ const (
 	JSONRPCDocument Document = "jsonrpc"
 	// ProxmoxDocument is the description of its API a Proxmox server publishes (apidoc.js), as the proxmox package reads it.
 	ProxmoxDocument Document = "proxmox"
+	// SwaggerDocument is a Swagger 2.0 document, the version of OpenAPI before 3, as the swagger package reads it.
+	SwaggerDocument Document = "swagger"
 )
 
 // ID is one kind of id. Name is the type's (SeriesID). Of names the models
@@ -128,6 +130,12 @@ type Paging struct {
 	// list property is then the items, and an answer with two is no list.
 	Items string
 	Total string
+	// TotalHeader is the response header that carries the total, in place of Total, for a service whose answers do not (Forgejo's
+	// X-Total-Count). The list may then be the whole answer, with no object around it. Such a server may answer fewer a page than asked
+	// for, and leave the header off some lists, so the pager takes the first page's length as the page size: a shorter page is the last,
+	// and so is the one that reaches the total. A Total named beside it is the answer's own, which a Window reads on a list that sends
+	// no header (Forgejo's total_count).
+	TotalHeader string
 	// ByPage says Start is a page number, counted from 1, rather than an
 	// index: Sonarr's page and pageSize, answering records and
 	// totalRecords.
@@ -169,7 +177,8 @@ type Service struct {
 	// <name>-openapi-<version>.json; JSONRPCDocument is a server's description of its JSON-RPC methods (TrueNAS's answer to
 	// core.get_methods) named <name>-methods-<version>.json, from which each method becomes a call with its arguments in
 	// order, grouped by its namespace, and the package takes a client.Caller the repository writes over its connection;
-	// ProxmoxDocument is a Proxmox server's apidoc.js, or the tree of paths inside it, named <name>-apidoc-<version>.json.
+	// ProxmoxDocument is a Proxmox server's apidoc.js, or the tree of paths inside it, named <name>-apidoc-<version>.json;
+	// SwaggerDocument is a Swagger 2.0 document named <name>-swagger-<version>.json.
 	Document Document
 	// MethodSeparator, for a JSON-RPC service, is what stands between a method's group and its own name: "." when empty
 	// (pool.dataset.query), "/" for Home Assistant (config/entity_registry/list). Ungrouped is the group a method with no group in
@@ -354,6 +363,12 @@ type Service struct {
 	// additionalProperties): the record gets an Extra map, read and written with the rest (a Home Assistant device trigger's type and
 	// subtype, which each integration adds). Without it such a record holds its named fields alone and the rest are dropped.
 	ExtraKeys bool
+	// FormFields makes the fields of a form body options sent in the body, so a password stays out of the web address (Technitium's
+	// user create). Without it a form body is the caller's raw bytes.
+	FormFields bool
+	// UploadFields makes the parts of a multipart body options: a file is a client.File and the rest are text, and the client builds the
+	// body (Forgejo's release attachment). Without it a multipart body is the caller's raw bytes, built by hand.
+	UploadFields bool
 	// LearnAnswers types each answer the document leaves untyped from what a real server was seen to answer, kept beside the document as
 	// <name>-answers-<version>.json, which a sweep given shapes.Notes or a live suite writes. AnswerRules say what the answers' shapes alone
 	// cannot: which records are kept by key, which places hold anything, and which records several places answer. Without it such an answer
@@ -389,6 +404,13 @@ type Service struct {
 	// list that pages, and a document that adds a second parameter changes
 	// the operation's shape at the next generation.
 	InlineSingleOptions bool
+	// OptionsByName gives each options struct Names and With, which set an option by the name it is sent as, from text: for a caller
+	// that holds names and text, as a record's fields or a server's settings come (Technitium), and would otherwise find the Go field
+	// for each by hand.
+	OptionsByName bool
+	// Windows gives each list operation a <Name>Window method beside its pagers: results offset to offset+limit and how many there are
+	// in all, loading only the pages they are on, for a caller that shows one screen of a list at a time.
+	Windows bool
 	// OptionsFrom names operations whose options can be made from another's, as operation: the one they are made from. The other's
 	// options type then has For<operation>() copying every option the two share, so a caller that builds one can send it to both
 	// (Emby's GetUsersByUserIdItems from GetItems, which differ only in where the user goes).
@@ -574,6 +596,8 @@ func (s Service) documentWord() string {
 		return "methods"
 	case ProxmoxDocument:
 		return "apidoc"
+	case SwaggerDocument:
+		return "swagger"
 	default:
 		return "openapi"
 	}

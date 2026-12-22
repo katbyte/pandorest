@@ -955,6 +955,7 @@ func (s Sweep) call(ctx context.Context, hangUp context.CancelFunc, op *definiti
 		a.undecoded = a.status == 0 && resp != nil
 		if a.undecoded && resp.Body != nil {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, maxJSON))
+			body = s.inside(body)
 			a.misfits = misfitsIn(body, results[0].FieldByName("Answer"))
 			s.note(op, body)
 		}
@@ -987,9 +988,33 @@ func (s Sweep) call(ctx context.Context, hangUp context.CancelFunc, op *definiti
 
 		return a, nil
 	}
+	body = s.inside(body)
 	s.note(op, body)
 
 	return judgeJSON(body, results[0].FieldByName("Answer"), cov), nil
+}
+
+// inside is the part of an answer its model is read from, as the generated client's base client reads it: inside the member a service wraps
+// its answers in, or all of it. An answer missing that member, or a client with no base client of pandorest's, is judged whole.
+func (s Sweep) inside(body []byte) []byte {
+	generated := reflect.Indirect(reflect.ValueOf(s.Client))
+	if generated.Kind() != reflect.Struct {
+		return body
+	}
+	field := generated.FieldByName("Client")
+	if !field.IsValid() {
+		return body
+	}
+	base, ok := reflect.TypeAssert[*client.Client](field)
+	if !ok || base == nil {
+		return body
+	}
+
+	if in := base.Inside(body); in != nil {
+		return in
+	}
+
+	return body
 }
 
 // note notes the shape of an answer as it came, for a sweep given Notes. A query asked for one record or a count is not noted: its method

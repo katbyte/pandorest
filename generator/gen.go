@@ -314,6 +314,8 @@ func (g *gen) goType(t definitions.TypeRef) string {
 		return "json.RawMessage"
 	case definitions.RawFile:
 		return "io.Reader"
+	case definitions.FilePart:
+		return "client.File"
 	case definitions.List:
 		return "[]" + g.goType(*t.NestedItem)
 	case definitions.Dictionary:
@@ -464,6 +466,8 @@ func (g *gen) fileHeader(body string) string {
 		{"io", "io."},
 		{"iter", "iter."},
 		{"maps", "maps."},
+		{"mime", "mime."},
+		{"mime/multipart", "multipart."},
 		{"net/http", "http."},
 		{"net/http/httptest", "httptest."},
 		{"net/url", "url."},
@@ -789,6 +793,9 @@ func (g *gen) docFile() string {
 			pages += " and " + g.paged.Pageable.LimitOption
 		}
 		fmt.Fprintf(&b, "//\n// A list operation, one whose options page with %s, also has a\n// <Name>Complete method that loads every result, and a <Name>Each that\n// hands them out one at a time as a range, so a loop that stops asks for no\n// page more.\n", pages)
+		if g.opts.Windows {
+			b.WriteString("// A <Name>Window loads results offset to offset+limit and how many there are\n// in all, asking only for the pages they are on.\n")
+		}
 	}
 	if notes := comment("", g.opts.Notes); notes != "" {
 		// before the Ids heading, or the service's own words read as part of it

@@ -207,6 +207,47 @@ func TestAcceptOption(t *testing.T) {
 	}
 }
 
+// An operation that takes a form has its fields as options sent in the body, a list joined by commas, none of them in the web address;
+// its generated test proves it on the wire.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestFormBody(t *testing.T) {
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+    "/api/users/create": {"post": {"operationId": "CreateUser", "tags": ["Users"], "parameters": [{"name": "token", "in": "query", "schema": {"type": "string"}}],
+      "requestBody": {"content": {"application/x-www-form-urlencoded": {"schema": {"type": "object", "required": ["user"], "properties": {
+        "user": {"type": "string"}, "pass": {"type": "string", "description": "The new user's password."}, "groups": {"type": "array", "items": {"type": "string"}}, "sessions": {"type": "integer"}}}}}},
+      "responses": {"200": {"content": {"application/json": {"schema": {"type": "object", "properties": {"status": {"type": "string"}}}}}}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey"}
+	if svc, err := importer.FromSpec(cfg, spec, nil, nil); err != nil || svc.Operations()[0].Request == nil {
+		t.Fatalf("without FormFields the form is raw bytes: %v", err)
+	}
+	cfg.FormFields = true
+	svc, err := importer.FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := svc.Operations()[0]; o.Request != nil || len(o.Options) != 5 {
+		t.Fatalf("CreateUser = %+v, want its form fields as options beside token, and no body", o)
+	}
+
+	dir := generateInModule(t, svc, generator.Options{})
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	method := read(t, dir, "users_method_createuser.go")
+	for _, want := range []string{"func (o CreateUserOptions) ToForm() *client.QueryParams {", `out.Append("groups", client.CSV(o.Groups))`, `out.Append("pass", o.Pass)`} {
+		if !strings.Contains(method, want) {
+			t.Errorf("CreateUser lacks %q:\n%s", want, method)
+		}
+	}
+	if test := read(t, dir, "users_method_createuser_test.go"); !strings.Contains(test, `sent["pass"]`) {
+		t.Errorf("CreateUser's test does not check the form:\n%s", test)
+	}
+}
+
 // A service whose server wraps every answer makes its client read through the wrapper, and its tests answer inside it, and pass.
 //
 //nolint:paralleltest // writes the testdata package the other tests would remove
@@ -899,6 +940,291 @@ func TestPagerWithoutLimit(t *testing.T) {
 	}
 }
 
+// With OptionsByName an options struct is set by the names its options are sent by, from text: Names lists them, and With sets one,
+// whatever its type, where a query, a header and a form field are all options alike. What text cannot set, a dictionary, is left out.
+// The generated tests prove each struct set by name is the one set field by field.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestOptionsByName(t *testing.T) {
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+    "/records/add": {"post": {"operationId": "AddRecord", "tags": ["Records"], "parameters": [
+        {"name": "zone", "in": "query", "required": true, "schema": {"type": "string"}},
+        {"name": "ttl", "in": "query", "schema": {"type": "integer"}},
+        {"name": "size", "in": "query", "schema": {"type": "integer", "format": "int64"}},
+        {"name": "weight", "in": "query", "schema": {"type": "number"}},
+        {"name": "overwrite", "in": "query", "schema": {"type": "boolean"}},
+        {"name": "type", "in": "query", "schema": {"$ref": "#/components/schemas/RecordType"}},
+        {"name": "tags", "in": "query", "schema": {"type": "array", "items": {"type": "string"}}},
+        {"name": "ports", "in": "query", "explode": false, "schema": {"type": "array", "items": {"type": "integer"}}},
+        {"name": "types", "in": "query", "schema": {"type": "array", "items": {"$ref": "#/components/schemas/RecordType"}}},
+        {"name": "labels", "in": "query", "schema": {"type": "object", "additionalProperties": {"type": "string"}}},
+        {"name": "comments", "in": "query", "x-send-empty": true, "schema": {"type": "string"}},
+        {"name": "X-Trace", "in": "header", "schema": {"type": "string"}}],
+      "requestBody": {"content": {"application/x-www-form-urlencoded": {"schema": {"type": "object", "properties": {"password": {"type": "string"}}}}}},
+      "responses": {"200": {"content": {"application/json": {"schema": {"type": "string"}}}}}}},
+    "/records/tagged": {"get": {"operationId": "GetTagged", "tags": ["Records"], "parameters": [{"name": "labels", "in": "query", "schema": {"type": "object", "additionalProperties": {"type": "string"}}}],
+      "responses": {"200": {"content": {"application/json": {"schema": {"type": "string"}}}}}}}},
+  "components": {"schemas": {"RecordType": {"type": "string", "enum": ["A", "AAAA"]}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := importer.FromSpec(config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey", FormFields: true}, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// without the setting, no options struct has them
+	dir := generateInModule(t, svc, generator.Options{})
+	if src := read(t, dir, "records_method_addrecord.go"); strings.Contains(src, "With(") || strings.Contains(src, "Names()") {
+		t.Errorf("options by name without OptionsByName:\n%s", src)
+	}
+
+	dir = generateInModule(t, svc, generator.Options{OptionsByName: true})
+	if err := os.WriteFile(filepath.Join(dir, "byname_test.go"), []byte(byNameTest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	for file, wants := range map[string][]string{
+		"records_method_addrecord.go": {
+			`return []string{"X-Trace", "comments", "overwrite", "password", "ports", "size", "tags", "ttl", "type", "types", "weight", "zone"}`,
+			"func (o AddRecordOptions) With(name, text string) (AddRecordOptions, error) {",
+			"\tcase \"ttl\":\n\t\treturn o, client.SetNumber(&o.Ttl, name, text)\n",
+			"\tcase \"overwrite\":\n\t\treturn o, client.SetBool(&o.Overwrite, name, text)\n",
+			"\tcase \"comments\":\n\t\to.Comments = &text\n\n\t\treturn o, nil\n",
+			"\tcase \"type\":\n\t\tif text != \"\" {\n\t\t\to.Type = RecordType(text)\n\t\t}\n",
+			"\tcase \"tags\":\n\t\tclient.SetTexts(&o.Tags, text)\n",
+			"\tcase \"ports\":\n\t\treturn o, client.SetWholes(&o.Ports, name, text)\n",
+			`return o, fmt.Errorf("AddRecord takes no option %s that text can set", name)`,
+		},
+		"records_method_addrecord_test.go": {"func TestOperationAddRecordOptionsByName(t *testing.T) {", `{"ttl", "7"}`, "!reflect.DeepEqual(options, want)"},
+		"records_method_gettagged.go":      {"func (o GetTaggedOptions) Names() []string {\n\treturn nil\n}", "func (o GetTaggedOptions) With(name, _ string) (GetTaggedOptions, error) {"},
+	} {
+		src := read(t, dir, file)
+		for _, want := range wants {
+			if !strings.Contains(src, want) {
+				t.Errorf("%s lacks %q:\n%s", file, want, src)
+			}
+		}
+	}
+
+	dir = generateInModule(t, svc, generator.Options{OptionsByName: true, Grouped: true, ImportPath: "github.com/katbyte/pandorest/generator/testdata/mini"})
+	goTool(t, dir+"/...", "vet")
+	goTool(t, dir+"/...", "test")
+
+	// and on a service with ids, dates, joined lists and pagers
+	dir = generateInModule(t, miniDefinitions(t), generator.Options{OptionsByName: true, Windows: true})
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+}
+
+// byNameTest is a test written into the generated package: options filled from names and text send what the same options set field by
+// field send, empty text sets nothing but for text the server reads empty, and text that does not fit is refused by the option's name.
+const byNameTest = `package mini
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestByName(t *testing.T) {
+	t.Parallel()
+
+	var options AddRecordOptions
+	var err error
+	for name, text := range map[string]string{"zone": "example.com", "ttl": "3600", "overwrite": "true", "type": "AAAA", "ports": "80, 443", "password": "hunter2", "X-Trace": "abc", "weight": "", "tags": ""} {
+		if options, err = options.With(name, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := AddRecordOptions{Zone: "example.com", Ttl: new(3600), Overwrite: new(true), Type: RecordType("AAAA"), Ports: []int{80, 443}, Password: "hunter2", XTrace: "abc"}
+	if !reflect.DeepEqual(options, want) {
+		t.Errorf("options = %+v, want %+v", options, want)
+	}
+	if got, sent := options.ToQuery().Values(), want.ToQuery().Values(); !reflect.DeepEqual(got, sent) || options.ToForm().Values().Get("password") != "hunter2" || options.ToHeaders().Values().Get("X-Trace") != "abc" {
+		t.Errorf("sent %v, want %v", got, sent)
+	}
+
+	// empty text clears what the server reads empty, and sets nothing else
+	cleared, err := options.With("comments", "")
+	if err != nil || cleared.Comments == nil || *cleared.Comments != "" || cleared.ToQuery().Values().Has("comments") == false {
+		t.Errorf("comments set empty = %v, %v", cleared.Comments, err)
+	}
+	if kept, err := options.With("ttl", ""); err != nil || *kept.Ttl != 3600 {
+		t.Errorf("ttl after empty text = %v, %v", kept.Ttl, err)
+	}
+
+	for name, text := range map[string]string{"ttl": "soon", "overwrite": "maybe", "ports": "80,http", "labels": "a=b", "nothing": "x"} {
+		if _, err := options.With(name, text); err == nil {
+			t.Errorf("%s set from %q", name, text)
+		}
+	}
+	if options.Ttl == nil || *options.Ttl != 3600 {
+		t.Error("With changed the options it was called on")
+	}
+}
+`
+
+// With Windows a list gets a Window method that reads rows offset to offset+limit and the list's total through the base client, in each
+// way a list pages: by number with a total in a header or in the answer, by index, and by number where the server fixes the page size.
+// The generated tests prove each asks for one page; a test written into the package proves the rows against servers that cap a page.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestWindows(t *testing.T) {
+	list := func(id, start, limit, answer string) string {
+		params := `{"name": "` + start + `", "in": "query", "schema": {"type": "integer"}}`
+		if limit != "" {
+			params += `, {"name": "` + limit + `", "in": "query", "schema": {"type": "integer"}}`
+		}
+
+		return `{"get": {"operationId": "` + id + `", "tags": ["Lists"], "parameters": [` + params + `], "responses": {"200": {"content": {"application/json": {"schema": ` + answer + `}}}}}}`
+	}
+	rows := `{"type": "array", "items": {"$ref": "#/components/schemas/Row"}}`
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+    "/repos": ` + list("ListRepos", "page", "limit", rows) + `,
+    "/runs": ` + list("ListRuns", "page", "limit", `{"type": "object", "properties": {"workflow_runs": `+rows+`, "total_count": {"type": "integer", "format": "int64"}}}`) + `,
+    "/items": ` + list("GetItems", "startIndex", "count", `{"type": "object", "properties": {"Items": `+rows+`, "TotalRecordCount": {"type": "integer"}}}`) + `,
+    "/popular": ` + list("GetPopular", "pageNumber", "", `{"type": "object", "properties": {"results": `+rows+`, "total_results": {"type": "integer"}}}`) + `},
+  "components": {"schemas": {"Row": {"type": "object", "properties": {"id": {"type": "integer"}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey", Paging: &config.Paging{Start: "page", Limit: "limit", ByPage: true, TotalHeader: "X-Total-Count", Total: "total_count"}, Pagings: []config.Paging{
+		{Start: "startIndex", Limit: "count", Items: "Items", Total: "TotalRecordCount"},
+		{Start: "pageNumber", Items: "results", Total: "total_results", ByPage: true},
+	}}
+	svc, err := importer.FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range svc.Operations() {
+		if o.Pageable == nil || (o.Pageable.TotalField == "") != (o.Name == "ListRepos") {
+			t.Fatalf("%s pages as %+v", o.Name, o.Pageable)
+		}
+	}
+
+	// without the setting, no list has one
+	dir := generateInModule(t, svc, generator.Options{})
+	if src := read(t, dir, "lists_method_listrepos.go") + read(t, dir, "lists_method_listrepos_test.go") + read(t, dir, "doc.go"); strings.Contains(src, "Window") {
+		t.Errorf("a window without Windows:\n%s", src)
+	}
+
+	dir = generateInModule(t, svc, generator.Options{Windows: true})
+	if err := os.WriteFile(filepath.Join(dir, "windows_test.go"), []byte(windowsTest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	for file, wants := range map[string][]string{
+		"lists_method_listrepos.go":      {"type ListReposWindowResult struct {", "func (c Client) ListReposWindow(ctx context.Context, offset, limit int, options ...ListReposOptions) (result ListReposWindowResult, err error) {", "client.WindowByNumber(offset, limit, 1, limit, func(number, size int) (client.Page[Row], error) {", "option.Page = &number\n\t\toption.Limit = &size\n", `total, known := client.HeaderCount(page.HttpResponse, "X-Total-Count")`},
+		"lists_method_listruns.go":       {"if !known {", "total, known = int(page.Answer.TotalCount), int(page.Answer.TotalCount) >= len(page.Answer.WorkflowRuns)"},
+		"lists_method_getitems.go":       {"client.WindowByIndex(offset, limit, func(start, size int) (client.Page[Row], error) {", "option.StartIndex = &start\n\t\toption.Count = &size\n", "Known: page.Answer.TotalRecordCount >= len(page.Answer.Items)}"},
+		"lists_method_getpopular.go":     {"client.WindowByNumber(offset, limit, 1, 0, func(number, _ int) (client.Page[Row], error) {"},
+		"lists_method_getitems_test.go":  {`c.GetItemsWindow(t.Context(), 0, 1, GetItemsOptions{})`, `!slices.Equal(*starts, []string{"0"})`},
+		"lists_method_listrepos_test.go": {`!slices.Equal(*starts, []string{"1"})`},
+		"doc.go":                         {"A <Name>Window loads results offset to offset+limit"},
+	} {
+		src := read(t, dir, file)
+		for _, want := range wants {
+			if !strings.Contains(src, want) {
+				t.Errorf("%s lacks %q:\n%s", file, want, src)
+			}
+		}
+	}
+
+	dir = generateInModule(t, svc, generator.Options{Windows: true, Grouped: true, ImportPath: "github.com/katbyte/pandorest/generator/testdata/mini"})
+	goTool(t, dir+"/...", "vet")
+	goTool(t, dir+"/...", "test")
+}
+
+// windowsTest is a test written into the generated package: nine rows behind servers that page as real ones do, each read a window at
+// a time through the generated method, which must give the rows asked for and the true total.
+const windowsTest = `package mini
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+)
+
+func TestWindows(t *testing.T) {
+	t.Parallel()
+
+	const rows = 9
+	slice := func(start, size int) []Row {
+		out := []Row{}
+		for i := start; i < min(start+size, rows); i++ {
+			out = append(out, Row{Id: i})
+		}
+
+		return out
+	}
+	number := func(r *http.Request, name string) int {
+		n, _ := strconv.Atoi(r.URL.Query().Get(name))
+
+		return n
+	}
+	mux := http.NewServeMux()
+	// a total in a header, and never more than 2 a page whatever is asked for
+	mux.HandleFunc("/repos", func(w http.ResponseWriter, r *http.Request) {
+		size := min(number(r, "limit"), 2)
+		w.Header().Set("X-Total-Count", strconv.Itoa(rows))
+		_ = json.NewEncoder(w).Encode(slice((number(r, "page")-1)*size, size))
+	})
+	// no header, the total in the answer, and never more than 2 a page
+	mux.HandleFunc("/runs", func(w http.ResponseWriter, r *http.Request) {
+		size := min(number(r, "limit"), 2)
+		_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": slice((number(r, "page")-1)*size, size), "total_count": rows})
+	})
+	// by index, never more than 3 at once, and a total that is always 0
+	mux.HandleFunc("/items", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"Items": slice(number(r, "startIndex"), min(number(r, "count"), 3)), "TotalRecordCount": 0})
+	})
+	// pages of 4, the server's own length
+	mux.HandleFunc("/popular", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": slice((number(r, "pageNumber")-1)*4, 4), "total_results": rows})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c, err := New(srv.URL, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, w := range []struct{ offset, limit int }{{0, 3}, {3, 4}, {5, 1}, {7, 5}, {8, 1}, {9, 2}, {20, 3}} {
+		want := slice(w.offset, w.limit)
+		check := func(name string, items []Row, total int, err error) {
+			t.Helper()
+
+			same := len(items) == len(want)
+			for i := range want {
+				same = same && items[i].Id == want[i].Id
+			}
+			if err != nil || !same || total != rows {
+				t.Errorf("%s rows %d to %d = %v of %d, %v; want %v of %d", name, w.offset, w.offset+w.limit, items, total, err, want, rows)
+			}
+		}
+
+		repos, err := c.ListReposWindow(t.Context(), w.offset, w.limit)
+		check("repos", repos.Items, repos.Total, err)
+		runs, err := c.ListRunsWindow(t.Context(), w.offset, w.limit)
+		check("runs", runs.Items, runs.Total, err)
+		items, err := c.GetItemsWindow(t.Context(), w.offset, w.limit)
+		check("items", items.Items, items.Total, err)
+		popular, err := c.GetPopularWindow(t.Context(), w.offset, w.limit)
+		check("popular", popular.Items, popular.Total, err)
+	}
+
+	if _, err := c.ListReposWindow(t.Context(), 0, 0); err == nil {
+		t.Error("a window with no limit loaded")
+	}
+}
+`
+
 // A service that gives the layouts its dates are written in has them as Time
 // and Day: fields left out when zero, options sent in the first layout, and
 // A service whose pages count from 0 says so with FirstPage, and its pager
@@ -1259,6 +1585,342 @@ func TestRestOfPath(t *testing.T) {
 	goTool(t, dir+"/...", "vet")
 	goTool(t, dir+"/...", "test")
 }
+
+// cappedPages is a test written into the generated package: a server that answers at most two a page, whatever is asked for, is walked
+// to its last row, with its total in the header and without, and a list of one page costs one empty page more when no total came.
+const cappedPages = `package mini
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+)
+
+func TestCappedPages(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name            string
+		rows            int
+		header          bool
+		items, requests int
+	}{
+		{"with a total", 5, true, 5, 3},
+		{"with no total", 5, false, 5, 3},
+		{"full pages and no total", 4, false, 4, 3},
+		{"one page with a total", 1, true, 1, 1},
+		{"one page and no total", 1, false, 1, 2},
+		{"nothing", 0, false, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			requests := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				number, _ := strconv.Atoi(r.URL.Query().Get("page"))
+				page := []Repo{}
+				for i := (number - 1) * 2; i < min(number*2, tc.rows); i++ {
+					page = append(page, Repo{})
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if tc.header {
+					w.Header().Set("X-Total-Count", strconv.Itoa(tc.rows))
+				}
+				_ = json.NewEncoder(w).Encode(page)
+			}))
+			t.Cleanup(srv.Close)
+			c, err := New(srv.URL, "test-token")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := c.ListReposComplete(t.Context())
+			if err != nil || len(result.Items) != tc.items || requests != tc.requests {
+				t.Errorf("Complete = %d rows over %d requests, %v; want %d over %d", len(result.Items), requests, err, tc.items, tc.requests)
+			}
+
+			n := 0
+			for _, err := range c.ListReposEach(t.Context()) {
+				if err != nil {
+					t.Fatal(err)
+				}
+				n++
+			}
+			if n != tc.items {
+				t.Errorf("Each handed out %d rows, want %d", n, tc.items)
+			}
+		})
+	}
+}
+`
+
+// A list whose total comes in a response header pages, whether the list is the whole answer or sits in an object, by page number or by
+// index; its pager goes on to the total when the server answers fewer a page than asked for, which the generated tests prove, in either
+// layout.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestTotalHeader(t *testing.T) {
+	list := func(id, answer string) string {
+		return `{"get": {"operationId": "` + id + `", "tags": ["Repos"], "parameters": [
+        {"name": "page", "in": "query", "schema": {"type": "integer"}}, {"name": "limit", "in": "query", "schema": {"type": "integer"}}],
+      "responses": {"200": {"content": {"application/json": {"schema": ` + answer + `}}}}}}`
+	}
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+    "/repos": ` + list("ListRepos", `{"type": "array", "items": {"$ref": "#/components/schemas/Repo"}}`) + `,
+    "/repos/search": ` + list("SearchRepos", `{"type": "object", "properties": {"ok": {"type": "boolean"}, "data": {"type": "array", "items": {"$ref": "#/components/schemas/Repo"}}}}`) + `},
+  "components": {"schemas": {"Repo": {"type": "object", "properties": {"name": {"type": "string"}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey", Paging: &config.Paging{Start: "page", Limit: "limit", ByPage: true, TotalHeader: "X-Total-Count"}}
+	svc, err := importer.FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range svc.Operations() {
+		if p := o.Pageable; p == nil || p.TotalHeader != "X-Total-Count" || p.TotalField != "" || (p.ItemsField == "") != (o.Name == "ListRepos") {
+			t.Fatalf("%s pages as %+v", o.Name, p)
+		}
+	}
+
+	dir := generateInModule(t, svc, generator.Options{})
+	if err := os.WriteFile(filepath.Join(dir, "cappedpages_test.go"), []byte(cappedPages), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	for file, wants := range map[string][]string{
+		"repos_method_listrepos.go":        {"result.Items = append(result.Items, page.Answer...)", `total := client.HeaderTotal(page.HttpResponse, "X-Total-Count")`, "if len(page.Answer) < size || total > 0 && len(result.Items) >= total {", "if len(page.Answer) < size || total > 0 && loaded >= total {"},
+		"repos_method_searchrepos.go":      {"result.Items = append(result.Items, page.Answer.Data...)"},
+		"repos_method_listrepos_test.go":   {`{"capped page", 3, 9, ListReposOptions{Limit: new(2)}, 3, []string{"1", "2", "3"}},`, `pagedHeaderServer(t, "page", "", "X-Total-Count",`},
+		"repos_method_searchrepos_test.go": {`pagedHeaderServer(t, "page", "data", "X-Total-Count",`},
+	} {
+		src := read(t, dir, file)
+		for _, want := range wants {
+			if !strings.Contains(src, want) {
+				t.Errorf("%s lacks %q:\n%s", file, want, src)
+			}
+		}
+	}
+
+	// by index, as a server that takes where to start does
+	cfg.Paging = &config.Paging{Start: "page", Limit: "limit", TotalHeader: "X-Total-Count"}
+	if svc, err = importer.FromSpec(cfg, spec, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	dir = generateInModule(t, svc, generator.Options{})
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	dir = generateInModule(t, svc, generator.Options{Grouped: true, ImportPath: "github.com/katbyte/pandorest/generator/testdata/mini"})
+	goTool(t, dir+"/...", "vet")
+	goTool(t, dir+"/...", "test")
+}
+
+// A read whose only success is 204 answers nothing, a yes or no told by its status: it is imported as it is, its method has no answer,
+// and its generated test passes.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestReadAnswersNothing(t *testing.T) {
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+    "/orgs/{org}/members/{username}": {"get": {"operationId": "OrgIsMember", "tags": ["Orgs"], "parameters": [
+        {"name": "org", "in": "path", "required": true, "schema": {"type": "string"}},
+        {"name": "username", "in": "path", "required": true, "schema": {"type": "string"}}],
+      "responses": {"204": {"description": "user is a member"}, "404": {"description": "user is not a member"}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := importer.FromSpec(config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey"}, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := svc.Operations()[0]; o.Response != nil || !slices.Equal(o.ExpectedStatusCodes, []int{204}) {
+		t.Fatalf("OrgIsMember = %+v, want no answer and a 204", o)
+	}
+
+	dir := generateInModule(t, svc, generator.Options{})
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	if method := read(t, dir, "orgs_method_orgismember.go"); strings.Contains(method, "Answer") {
+		t.Errorf("OrgIsMember has an answer:\n%s", method)
+	}
+}
+
+// Text the document marks x-send-empty is held by pointer, in the address and in a form alike, so an empty value can be sent; the generated
+// test sends one and proves it arrives. A lone such option taken as an argument is sent empty when passed empty.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestSendEmpty(t *testing.T) {
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+    "/zones/options/set": {"post": {"operationId": "SetZoneOptions", "tags": ["Zones"], "parameters": [
+        {"name": "zone", "in": "query", "required": true, "schema": {"type": "string"}},
+        {"name": "tsigKeyName", "in": "query", "x-send-empty": true, "schema": {"type": "string"}}],
+      "requestBody": {"content": {"application/x-www-form-urlencoded": {"schema": {"type": "object", "properties": {"notes": {"type": "string", "x-send-empty": true}}}}}},
+      "responses": {"200": {"content": {"application/json": {"schema": {"type": "string"}}}}}}},
+    "/zones/key": {"get": {"operationId": "GetZoneKey", "tags": ["Zones"], "parameters": [{"name": "name", "in": "query", "x-send-empty": true, "schema": {"type": "string"}}],
+      "responses": {"200": {"content": {"application/json": {"schema": {"type": "string"}}}}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := importer.FromSpec(config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey", FormFields: true}, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := generateInModule(t, svc, generator.Options{InlineSingleOptions: true})
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	for file, wants := range map[string][]string{
+		"zones_method_setzoneoptions.go":      {"\tTsigKeyName *string\n", "if o.TsigKeyName != nil {\n\t\tout.Append(\"tsigKeyName\", *o.TsigKeyName)", "if o.Notes != nil {\n\t\tout.Append(\"notes\", *o.Notes)"},
+		"zones_method_setzoneoptions_test.go": {`TsigKeyName: new(""),`, `sent["notes"]; !slices.Equal(got, []string{""})`},
+		"zones_method_getzonekey.go":          {"name ...string", "option.Name = &name[0]"},
+	} {
+		src := read(t, dir, file)
+		for _, want := range wants {
+			if !strings.Contains(src, want) {
+				t.Errorf("%s lacks %q:\n%s", file, want, src)
+			}
+		}
+	}
+}
+
+// With UploadFields a multipart body's parts are options the client builds the body from: a file is a client.File, text and numbers and
+// lists go as parts, and a login of text alone goes the same way. A body that names no file and takes parts it does not name, or that
+// has a list of files, stays the caller's bytes; without the setting every one does.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestUploadFields(t *testing.T) {
+	body := func(schema string) string {
+		return `"requestBody": {"content": {"multipart/form-data": {"schema": ` + schema + `}}}, "responses": {"200": {"content": {"application/json": {"schema": {"type": "string"}}}}}`
+	}
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+    "/releases/{id}/assets": {"post": {"operationId": "AddAsset", "tags": ["Releases"], "parameters": [
+        {"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}, {"name": "name", "in": "query", "schema": {"type": "string"}}],
+      ` + body(`{"type": "object", "required": ["attachment"], "properties": {"attachment": {"type": "string", "format": "binary", "description": "the file"},
+        "external_url": {"type": "string"}, "size": {"type": "integer"}, "labels": {"type": "array", "items": {"type": "string"}}, "note": {}}}`) + `}},
+    "/cover": {"post": {"operationId": "SetCover", "tags": ["Releases"], ` + body(`{"type": "object", "properties": {"cover": {"type": "string", "format": "binary"}}, "additionalProperties": true}`) + `}},
+    "/login": {"post": {"operationId": "Login", "tags": ["Releases"], ` + body(`{"type": "object", "properties": {"username": {"type": "string"}, "password": {"type": "string"}}}`) + `}},
+    "/upload": {"post": {"operationId": "UploadMany", "tags": ["Releases"], ` + body(`{"type": "object", "properties": {"title": {"type": "string"}}, "additionalProperties": true}`) + `}},
+    "/batch": {"post": {"operationId": "UploadBatch", "tags": ["Releases"], ` + body(`{"type": "object", "properties": {"files": {"type": "array", "items": {"type": "string", "format": "binary"}}}}`) + `}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey"}
+
+	// without the setting, every multipart body is the caller's bytes
+	svc, err := importer.FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range svc.Operations() {
+		if o.Request == nil || o.Request.Type.Type != definitions.RawFile || len(o.Options) > 1 {
+			t.Fatalf("%s without UploadFields takes %+v and %+v", o.Name, o.Request, o.Options)
+		}
+	}
+
+	cfg.UploadFields = true
+	var warnings []string
+	if svc, err = importer.FromSpec(cfg, spec, nil, func(w string) { warnings = append(warnings, w) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], `upload part "files" is a list of files`) {
+		t.Errorf("warnings = %q", warnings)
+	}
+	for _, o := range svc.Operations() {
+		if raw := o.Name == "UploadMany" || o.Name == "UploadBatch"; (o.Request != nil) != raw {
+			t.Fatalf("%s takes the body %+v", o.Name, o.Request)
+		}
+	}
+
+	dir := generateInModule(t, svc, generator.Options{})
+	if err := os.WriteFile(filepath.Join(dir, "uploads_test.go"), []byte(uploadsTest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	for file, wants := range map[string][]string{
+		"releases_method_addasset.go":      {"// AddAssetOptions holds the parameters and upload parts of AddAsset.", "\t// the file\n\tAttachment  client.File\n", "// ToMultipart returns the upload parts the options set.\nfunc (o AddAssetOptions) ToMultipart() *client.Parts {", "if o.Attachment.Content != nil {\n\t\tout.AppendFile(\"attachment\", o.Attachment)", "for _, v := range o.Labels {\n\t\tout.Append(\"labels\", v)", "func (c Client) AddAsset(ctx context.Context, id int, options AddAssetOptions)"},
+		"releases_method_addasset_test.go": {"fields, files := sentParts(t, r, body)", `files["attachment"]; got != "v-Attachment.bin: raw bytes"`, `fields["labels"]; !slices.Equal(got, []string{`, `expectQuery(t, r, "name", "v-Name")`},
+		"releases_method_login_test.go":    {"fields, _ := sentParts(t, r, body)"},
+		"releases_method_setcover_test.go": {"_, files := sentParts(t, r, body)"},
+		"releases_method_uploadmany.go":    {"input io.Reader, contentType string"},
+	} {
+		src := read(t, dir, file)
+		for _, want := range wants {
+			if !strings.Contains(src, want) {
+				t.Errorf("%s lacks %q:\n%s", file, want, src)
+			}
+		}
+	}
+
+	// the one file as an argument, and in a package of its own beside the types
+	dir = generateInModule(t, svc, generator.Options{InlineSingleOptions: true})
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+	if src := read(t, dir, "releases_method_setcover.go"); !strings.Contains(src, "cover ...client.File") {
+		t.Errorf("an inlined file is not an argument:\n%s", src)
+	}
+
+	dir = generateInModule(t, svc, generator.Options{Grouped: true, ImportPath: "github.com/katbyte/pandorest/generator/testdata/mini"})
+	goTool(t, dir+"/...", "vet")
+	goTool(t, dir+"/...", "test")
+}
+
+// uploadsTest is a test written into the generated package: an upload's file is read by the server under the name it was given, beside
+// the text, and a call with no file set sends none.
+const uploadsTest = `package mini
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/katbyte/pandorest/client"
+)
+
+func TestUploads(t *testing.T) {
+	t.Parallel()
+
+	var name, content, url string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name, content, url = "", "", r.FormValue("external_url")
+		if file, header, err := r.FormFile("attachment"); err == nil {
+			b, _ := io.ReadAll(file)
+			name, content = header.Filename, string(b)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("\"ok\""))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := New(srv.URL, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := c.AddAsset(t.Context(), 7, AddAssetOptions{Attachment: client.File{Name: "notes.txt", Content: strings.NewReader("hello")}}); err != nil {
+		t.Fatal(err)
+	}
+	if name != "notes.txt" || content != "hello" || url != "" {
+		t.Errorf("the server read %q holding %q, and url %q", name, content, url)
+	}
+
+	if _, err := c.AddAsset(t.Context(), 7, AddAssetOptions{ExternalUrl: "https://example.com/a.zip"}); err != nil {
+		t.Fatal(err)
+	}
+	if name != "" || url != "https://example.com/a.zip" {
+		t.Errorf("the server read file %q and url %q", name, url)
+	}
+}
+`
 
 // nullItems is a test written into the generated package: a list whose nulls are kept sends a null among its items and reads one back.
 const nullItems = `package mini

@@ -10,7 +10,7 @@
 - **Calls.** For a JSON-RPC document, each method is an operation whose arguments are in the order the server takes them, with no path, options or status codes. Its namespace is its tag.
 - **Grouping.** One definitions file per tag, holding the tag's operations and the models and enums only its operations use. Anything more than one tag uses is in `Common.json`.
 
-The importer is strict. An undeclared path parameter, a GET that does not say what it answers, a duplicate operationId, two operations that would make the same method name, an operation without a tag or a success response, or two schemas that would declare the same Go type each fail the import, with every problem listed.
+The importer is strict. An undeclared path parameter, a GET that does not say what it answers, a duplicate operationId, two operations that would make the same method name, an operation without a tag or a success response, or two schemas that would declare the same Go type each fail the import, with every problem listed. A GET whose only success is 204 does say what it answers, which is nothing: a yes or no told by its status, a 404 being the no.
 
 ## Workarounds
 

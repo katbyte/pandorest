@@ -36,6 +36,7 @@ var service = client.Service{
 | `SendDateAs` | every date parameter goes out in the service's first layout |
 | `Outcome` | a 200 is an answer, whatever its body says |
 | `AnswerIn` | an answer is read as it is, not from inside a wrapper such as Proxmox's `data` |
+| `BareAnswers` | an answer without the `AnswerIn` wrapper is an error |
 
 ## New and the credential
 
@@ -61,7 +62,7 @@ A call made with `client.HandBackRedirects(ctx)` follows none, for a download th
 
 An error for an undocumented status is a `*client.StatusError`, with the server's words kept apart as `Messages`. `client.StatusCode` and `Messages` read one out of an error, and `IsNotFound`, `IsUnauthorized`, `IsForbidden`, `IsBadRequest` (400 or 422), `IsConflict`, `IsTooManyRequests` and `IsServerError` say which it is. The types package of a grouped layout offers each under its own name. `client.ErrorBody[T](err)` reads the whole body as a type of the caller's own, and `client.MessagesIn("error", "message")` is a `Messages` for a server that says what went wrong in members of those names, in each record of a list, or in short plain text.
 
-A service that answers 200 to everything and says in the body whether the call worked declares `Outcome` in its own file. Such a call returns a `*client.OutcomeError` with the answer still decoded, and `client.OutcomeValue(err)` is the value to branch on.
+A service that answers 200 to everything and says in the body whether the call worked declares `Outcome` in its own file. Such a call returns a `*client.OutcomeError` with the answer still decoded, and `client.OutcomeValue(err)` is the value to branch on. Its `Details` names other fields of a refusal to keep, such as a cause or which server answered, read from the error's `Details`. Its `Describe` words the error the service's own way, for users who already know its words. Its `Again` names the refusals of a read worth asking again, such as one the server gives while busy changing what is read; the read is sent again with the service's `Retry` tries and waits, and a write never is. A download whose answer is a small JSON refusal returns that error, not the refusal as the file.
 
 ## Calls
 
@@ -95,4 +96,4 @@ A server that clears a value when it is sent null needs a field that can say so.
 
 ## A base client of the repository's own
 
-A repository can keep a base client of its own and name it in `ClientImport`. Generated code calls `New(baseURL, authorizer, ...Option)`, `RequestOptions`, `NewRequest`, `Marshal`, `SetBody`, `Execute`, `Response.Unmarshal`, `Headers` and `QueryParams` with `Append`, `CSV`, `JSONObject`, `DeepObject`, `DefaultPageSize` and `StatusCode`. Its tests set `HTTPClient` and read `BaseURL`.
+A repository can keep a base client of its own and name it in `ClientImport`. Generated code calls `New(baseURL, authorizer, ...Option)`, `RequestOptions`, `NewRequest`, `Marshal`, `SetBody`, `Execute`, `Response.Unmarshal`, `Headers` and `QueryParams` with `Append`, `File` and `Parts` with `Append` and `AppendFile`, `HeaderTotal`, `HeaderCount`, `Page`, `WindowByNumber` and `WindowByIndex`, `SetNumber`, `SetBool`, `SetWhole`, `SetTexts` and `SetWholes`, `CSV`, `JSONObject`, `DeepObject`, `DefaultPageSize` and `StatusCode`. Its tests set `HTTPClient` and read `BaseURL`.

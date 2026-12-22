@@ -164,13 +164,16 @@ type PathParameter struct {
 	RestOfPath bool `json:"RestOfPath,omitempty"`
 }
 
-// Option locations.
+// Option locations. A Form option is a field of a form body, sent in the body so a password stays out of the web address; a Multipart
+// option is a part of a multipart body, text or a file.
 const (
-	InQuery  = "Query"
-	InHeader = "Header"
+	InQuery     = "Query"
+	InHeader    = "Header"
+	InForm      = "Form"
+	InMultipart = "Multipart"
 )
 
-// Option is one query or header parameter, a field of the options struct.
+// Option is one query, header, form or multipart parameter, a field of the options struct.
 type Option struct {
 	// Name is the parameter as sent.
 	Name string `json:"Name"`
@@ -189,6 +192,9 @@ type Option struct {
 	// (OpenAPI's deepObject style, which Jellyfin's stream options use);
 	// otherwise the dictionary goes as one JSON string.
 	DeepObject bool `json:"DeepObject,omitempty"`
+	// SendEmpty is set for a String the server reads an empty value of, such as one that clears a setting: it is held by pointer, so ""
+	// can be sent.
+	SendEmpty bool `json:"SendEmpty,omitempty"`
 }
 
 // Body is a request or response body.
@@ -235,10 +241,12 @@ type Pageable struct {
 	ByPage bool `json:"ByPage,omitempty"`
 	// FirstPage is the number of the first page where the list pages by number and does not count from 1; First is the number to read.
 	FirstPage *int `json:"FirstPage,omitempty"`
-	// ItemsField and TotalField are fields of the response model.
-	ItemsField string  `json:"ItemsField"`
-	TotalField string  `json:"TotalField"`
-	ItemType   TypeRef `json:"ItemType"`
+	// ItemsField and TotalField are fields of the response model. ItemsField is empty for a list that is the whole answer, and TotalField
+	// for one whose total comes in TotalHeader, the response header that carries it.
+	ItemsField  string  `json:"ItemsField"`
+	TotalField  string  `json:"TotalField"`
+	TotalHeader string  `json:"TotalHeader,omitempty"`
+	ItemType    TypeRef `json:"ItemType"`
 }
 
 // First is the number of the first page of a list that pages by number: 1 unless the service says otherwise.
@@ -357,6 +365,8 @@ const (
 	RawObject  ObjectType = "RawObject"
 	Any        ObjectType = "Any"
 	RawFile    ObjectType = "RawFile"
+	// FilePart is a file sent as a part of a multipart body: an option held as the base client's File.
+	FilePart ObjectType = "FilePart"
 	// DateTime and Date are strings the document declares as a date and
 	// time or a day, held as the package's Time and Day when the service
 	// gives the layouts it writes them in (Service.Dates, Days).

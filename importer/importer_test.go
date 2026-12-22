@@ -304,6 +304,13 @@ func TestImportFailures(t *testing.T) {
 			want: `GET /Items: parameter "old" is marked x-rest-of-path and is not in the path`,
 		},
 		{
+			name: "an empty value of a number",
+			patch: func(s *openapi.Spec) {
+				s.Operation("GET", "/Items").Parameter(openapi.InQuery, "limit").SendEmpty = true
+			},
+			want: `GET /Items: parameter "limit" is marked x-send-empty and is Integer, not plain text`,
+		},
+		{
 			name: "declared parameter the template lacks",
 			patch: func(s *openapi.Spec) {
 				op := s.Operation("GET", "/Items")
@@ -315,6 +322,14 @@ func TestImportFailures(t *testing.T) {
 			name:  "GET with no response content",
 			patch: func(s *openapi.Spec) { s.Operation("GET", "/Items/{itemId}").Responses["200"].Content = nil },
 			want:  "GET /Items/{itemId}: declares no response content",
+		},
+		{
+			name: "GET with no response content beside a 204",
+			patch: func(s *openapi.Spec) {
+				op := s.Operation("GET", "/Items/{itemId}")
+				op.Responses["200"].Content, op.Responses["204"] = nil, &openapi.Response{}
+			},
+			want: "GET /Items/{itemId}: declares no response content",
 		},
 		{
 			// two ids that are not the same and make the same Go name
@@ -1085,6 +1100,78 @@ func TestImportProxmoxFromFile(t *testing.T) {
 	slices.Sort(names)
 	if !slices.Equal(names, []string{"GetNodes", "GetNodesByNodeTasks"}) || find(svc.Groups, func(g definitions.Group) bool { return g.Name == "Nodes" }) == nil {
 		t.Errorf("Import of an apidoc: operations %q, groups %d", names, len(svc.Groups))
+	}
+}
+
+// A schema that is only a second name for another is the one it names wherever it is used, a body and a field alike, and no empty
+// record of its own; one that names only itself fails the import.
+func TestSecondName(t *testing.T) {
+	t.Parallel()
+
+	doc := func(again string) string {
+		return `{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+  "/comments": {"post": {"operationId": "CreateComment", "tags": ["Reviews"], "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/CommentOptions"}}}},
+    "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Review"}}}}}}}},
+  "components": {"schemas": {
+    "Comment": {"type": "object", "properties": {"body": {"type": "string"}}},
+    "CommentOptions": {"$ref": "#/components/schemas/Again"},
+    "Again": {"$ref": "#/components/schemas/` + again + `"},
+    "Review": {"type": "object", "properties": {"first": {"$ref": "#/components/schemas/CommentOptions"}}}}}}`
+	}
+	cfg := config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming}
+
+	spec, err := openapi.Parse([]byte(doc("Comment")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	models := svc.Models()
+	if body := svc.Operations()[0].Request.Type; body.ReferenceName != "Comment" || models["Review"].Fields[0].Type.ReferenceName != "Comment" || models["CommentOptions"] != nil || models["Again"] != nil {
+		t.Errorf("a second name: body %s, field %s, %d models", body, models["Review"].Fields[0].Type, len(models))
+	}
+
+	spec, err = openapi.Parse([]byte(doc("CommentOptions")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FromSpec(cfg, spec, nil, nil); err == nil || !strings.Contains(err.Error(), `schema "CommentOptions" names only itself`) {
+		t.Errorf("a name for itself = %v", err)
+	}
+}
+
+// A Swagger 2.0 document, vendored as <name>-swagger-<version>.json, is read by the swagger loader: its calls sit under basePath and
+// keep the version the document gives.
+func TestImportSwaggerFromFile(t *testing.T) {
+	t.Parallel()
+
+	const doc = `{"swagger": "2.0", "info": {"title": "Forge", "version": "15.0.14+gitea-1.22.0"}, "basePath": "/api/v1", "paths": {
+  "/repos/{owner}": {"get": {"operationId": "repoList", "tags": ["repository"], "parameters": [{"name": "owner", "in": "path", "required": true, "type": "string"}],
+    "responses": {"200": {"$ref": "#/responses/RepositoryList"}}}}},
+  "definitions": {"Repository": {"type": "object", "properties": {"name": {"type": "string", "x-go-name": "Name"}}}},
+  "responses": {"RepositoryList": {"description": "RepositoryList", "schema": {"type": "array", "items": {"$ref": "#/definitions/Repository"}}}}}`
+	root := t.TempDir()
+	cfg := config.Service{Name: "forge", Package: "forge", Naming: config.OperationIDNaming, Document: config.SwaggerDocument}.In(root)
+	if err := os.MkdirAll(filepath.Join(root, config.DefaultDir), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, config.DefaultDir, "forge-swagger-15.0.14.json"), []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := cfg.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svc, err := Import(cfg, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := svc.Operations()
+	if len(ops) != 1 || ops[0].Path != "/api/v1/repos/{owner}" || ops[0].Response == nil || ops[0].Response.Type.Type != definitions.List || svc.APIVersion != "15.0.14+gitea-1.22.0" {
+		t.Errorf("Import of a 2.0 document: %+v, version %q", ops, svc.APIVersion)
 	}
 }
 

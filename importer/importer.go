@@ -22,6 +22,7 @@ import (
 	"github.com/katbyte/pandorest/openapi"
 	"github.com/katbyte/pandorest/proxmox"
 	"github.com/katbyte/pandorest/shapes"
+	"github.com/katbyte/pandorest/swagger"
 )
 
 // Import loads a service's document, applies the workarounds among all that
@@ -49,8 +50,8 @@ func Import(cfg config.Service, all []workarounds.Workaround, log func(string)) 
 	return FromSpec(cfg, spec, applied, log)
 }
 
-// LoadDocument reads the service's vendored document as the kind its config says: an OpenAPI document, or a JSON-RPC method
-// description read into one, whose notes on what it folded are logged. With LearnAnswers, a JSON-RPC method's untyped answer is what a
+// LoadDocument reads the service's vendored document as the kind its config says: an OpenAPI document, or a Swagger 2.0 document,
+// JSON-RPC method description or Proxmox description read into one, whose notes on what it folded are logged. With LearnAnswers, a JSON-RPC method's untyped answer is what a
 // real server was seen to answer; an OpenAPI document's are typed by Import, after the workarounds.
 func LoadDocument(cfg config.Service, log func(string)) (*openapi.Spec, error) {
 	answers, err := seenAnswers(cfg, log)
@@ -72,6 +73,8 @@ func readDocument(cfg config.Service, answers shapes.File, log func(string)) (*o
 		spec, notes, err = jsonrpc.LoadWith(cfg.Path(cfg.Spec), cfg.Name, cfg.Version, jsonrpc.Options{Separator: cfg.MethodSeparator, Ungrouped: cfg.Ungrouped, MixedUnions: cfg.MixedUnions, Tuples: cfg.Tuples, IgnoreSpacing: cfg.IgnoreSpacing, Answers: answers})
 	case config.ProxmoxDocument:
 		spec, notes, err = proxmox.Load(cfg.Path(cfg.Spec), cfg.Name, cfg.Version)
+	case config.SwaggerDocument:
+		return swagger.Load(cfg.Path(cfg.Spec))
 	default:
 		return openapi.Load(cfg.Path(cfg.Spec))
 	}

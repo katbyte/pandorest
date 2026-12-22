@@ -35,6 +35,9 @@ func (im *importer) kindOf(schemaName string) schemaKind {
 		return kindEnum
 	case s.IsUnion():
 		return kindUnion
+	case s.RefName() != "" && len(s.Properties) == 0:
+		// a second name for another schema (Forgejo's CreatePullReviewCommentOptions): the one it names, not an empty struct
+		return kindAlias
 	case len(s.Properties) > 0 && openapi.Labelled(maps.Keys(s.Properties)):
 		// a record keyed by labels is a map, resolved where it is referenced
 		return kindAlias
@@ -45,6 +48,21 @@ func (im *importer) kindOf(schemaName string) schemaKind {
 		return kindObject
 	default:
 		return kindAlias
+	}
+}
+
+// namesItself reports whether a schema that is only a second name for another comes back to itself by the names it follows.
+func (im *importer) namesItself(name string) bool {
+	seen := map[string]bool{}
+	for {
+		s := im.spec.Components.Schemas[name]
+		if s == nil || s.RefName() == "" || len(s.Properties) > 0 {
+			return false
+		}
+		if seen[name] {
+			return true
+		}
+		seen[name], name = true, s.RefName()
 	}
 }
 
@@ -80,6 +98,10 @@ func (im *importer) typeRef(s *openapi.Schema, owner, field string) definitions.
 	if ref := s.RefName(); ref != "" {
 		if _, ok := im.spec.Components.Schemas[ref]; !ok {
 			im.fail(fmt.Sprintf("%s.%s: $ref to undefined schema %q", owner, field, ref))
+			return definitions.TypeRef{Type: definitions.Any}
+		}
+		if im.namesItself(ref) {
+			im.fail(fmt.Sprintf("%s.%s: schema %q names only itself, by way of the schemas it names", owner, field, ref))
 			return definitions.TypeRef{Type: definitions.Any}
 		}
 		if im.kindOf(ref) == kindAlias {

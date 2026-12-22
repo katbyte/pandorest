@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -278,7 +281,8 @@ func TestText(t *testing.T) {
 	}
 }
 
-// A server that wraps every answer is read straight through the member it puts the answer in, and an answer without one says so.
+// A server that wraps every answer is read straight through the member it puts the answer in, and an answer without one says so unless the
+// server leaves some bare.
 func TestAnswerIn(t *testing.T) {
 	t.Parallel()
 
@@ -298,6 +302,21 @@ func TestAnswerIn(t *testing.T) {
 				t.Errorf("%s: %v", body, err)
 			}
 		case err != nil || got.Name != want:
+			t.Errorf("%s = %+v, %v", body, got, err)
+		}
+	}
+
+	// a server that leaves some answers bare has those read as they are
+	some := client.Service{Name: "Technitium", AnswerIn: "response", BareAnswers: true}
+	for body, want := range map[string]string{`{"status": "ok", "response": {"Name": "a"}}`: "a", `{"status": "ok", "Name": "b"}`: "b"} {
+		c, _ := serve(t, some, client.Bearer("token"), answer(http.StatusOK, body))
+		resp, err := execute(t, c, get("/api/user/login"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var got struct{ Name string }
+		if err := resp.Unmarshal(&got); err != nil || got.Name != want {
 			t.Errorf("%s = %+v, %v", body, got, err)
 		}
 	}
@@ -1035,13 +1054,270 @@ func TestOutcome(t *testing.T) {
 		t.Errorf("a refused outcome = %v", err)
 	}
 	for _, body := range []string{`{"status": "ok", "response": {}}`, `{"other": 1}`, `[1, 2]`} {
-		c, _ := serve(t, svc, client.Bearer("t"), answer(http.StatusOK, body))
-		if _, err := execute(t, c, get("/api/zones")); err != nil {
+		answered, _ := serve(t, svc, client.Bearer("t"), answer(http.StatusOK, body))
+		if _, err := execute(t, answered, get("/api/zones")); err != nil {
 			t.Errorf("%s: %v", body, err)
 		}
 	}
 	if client.OutcomeValue(errors.New("other")) != "" {
 		t.Error("another error has an outcome")
+	}
+
+	// the other fields named are kept, and said unless they only repeat the message
+	svc.Outcome.Details = []string{"innerErrorMessage", "server", "missing"}
+	c, _ = serve(t, svc, client.Bearer("t"), answer(http.StatusOK, `{"status": "error", "errorMessage": "No such zone.", "innerErrorMessage": "No such zone.", "server": "ns2.cluster.test"}`))
+	_, err = execute(t, c, get("/api/zones/get"))
+	refused, ok := errors.AsType[*client.OutcomeError](err)
+	if !ok || refused.Details["server"] != "ns2.cluster.test" || refused.Details["innerErrorMessage"] != "No such zone." || len(refused.Details) != 2 {
+		t.Fatalf("the details = %v", err)
+	}
+	if want := `GET /api/zones/get: the server answered error "the server refused the call": No such zone. (server: ns2.cluster.test)`; err.Error() != want {
+		t.Errorf("%q, want %q", err, want)
+	}
+
+	// a service may word its refusals its own way, and they are still refusals
+	svc.Outcome.Describe = func(e *client.OutcomeError) string {
+		return strings.TrimPrefix(e.Path, "/api/") + ": " + e.Message + " (" + e.Details["server"] + ")"
+	}
+	c, _ = serve(t, svc, client.Bearer("t"), answer(http.StatusOK, `{"status": "error", "errorMessage": "No such zone.", "server": "ns2.cluster.test"}`))
+	_, err = execute(t, c, get("/api/zones/get"))
+	if client.OutcomeValue(err) != "error" || err.Error() != "zones/get: No such zone. (ns2.cluster.test)" {
+		t.Errorf("a refusal the service words = %q", err)
+	}
+}
+
+// A read refused for now is asked again with the service's tries, and answers once the server does; a write, or a refusal the service does
+// not name, is not asked again.
+func TestOutcomeAgain(t *testing.T) {
+	t.Parallel()
+
+	busy := `{"status": "error", "errorMessage": "Operation is not valid due to the current state of the object."}`
+	svc := client.Service{Name: "Dns", Outcome: &client.Outcome{Field: "status", Failures: map[string]string{"error": "the server refused the call"}, Message: "errorMessage", Again: func(e *client.OutcomeError) bool {
+		return strings.Contains(e.Message, "current state of the object")
+	}}}
+	// busy twice, then whole
+	twice := func() http.HandlerFunc {
+		var n atomic.Int32
+
+		return func(w http.ResponseWriter, _ *http.Request) {
+			if n.Add(1) <= 2 {
+				_, _ = io.WriteString(w, busy)
+
+				return
+			}
+			_, _ = io.WriteString(w, `{"status": "ok"}`)
+		}
+	}
+
+	c, got := serve(t, svc, client.Bearer("t"), twice())
+	if _, err := execute(t, c, get("/api/zones/records/get")); err != nil || len(got.requests) != 3 {
+		t.Errorf("a read refused twice = %v after %d requests, want an answer after 3", err, len(got.requests))
+	}
+
+	post := get("/api/zones/records/add")
+	post.HTTPMethod = http.MethodPost
+	c, got = serve(t, svc, client.Bearer("t"), twice())
+	if _, err := execute(t, c, post); client.OutcomeValue(err) != "error" || len(got.requests) != 1 {
+		t.Errorf("a write refused = %v after %d requests, want the refusal after 1", err, len(got.requests))
+	}
+
+	c, got = serve(t, svc, client.Bearer("t"), answer(http.StatusOK, busy))
+	if _, err := execute(t, c, get("/api/zones/records/get")); client.OutcomeValue(err) != "error" || len(got.requests) != httpc.DefaultTries {
+		t.Errorf("a read refused every time = %v after %d requests, want the refusal after %d", err, len(got.requests), httpc.DefaultTries)
+	}
+
+	c, got = serve(t, svc, client.Bearer("t"), answer(http.StatusOK, `{"status": "error", "errorMessage": "No such zone."}`))
+	if _, err := execute(t, c, get("/api/zones/get")); client.OutcomeValue(err) != "error" || len(got.requests) != 1 {
+		t.Errorf("a refusal not named = %v after %d requests, want it after 1", err, len(got.requests))
+	}
+}
+
+// upload is the options of an operation that takes an upload, as a generated one is.
+type upload struct {
+	note string
+	file client.File
+}
+
+func (upload) ToHeaders() *client.Headers   { return &client.Headers{} }
+func (upload) ToQuery() *client.QueryParams { return &client.QueryParams{} }
+
+func (u upload) ToMultipart() *client.Parts {
+	out := client.Parts{}
+	if u.note != "" {
+		out.Append("note", u.note)
+	}
+	if u.file.Content != nil {
+		out.AppendFile("attachment", u.file)
+	}
+
+	return &out
+}
+
+// An upload goes as a multipart body the server reads back: text and files under their names, a file by the name and type it was given
+// or the option's name and plain bytes, with the body's length when the file knows its own. Nothing set sends no body.
+func TestUpload(t *testing.T) {
+	t.Parallel()
+
+	c, got := serve(t, arr, client.Bearer("t"), func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	send := func(u upload) (r *http.Request, body string) {
+		t.Helper()
+
+		if _, err := execute(t, c, client.RequestOptions{ExpectedStatusCodes: []int{http.StatusOK}, HTTPMethod: http.MethodPost, Path: "/assets", OptionsObject: u}); err != nil {
+			t.Fatal(err)
+		}
+		got.Lock()
+		defer got.Unlock()
+
+		return got.requests[len(got.requests)-1], got.bodies[len(got.bodies)-1]
+	}
+	read := func(r *http.Request, body string) *multipart.Form {
+		t.Helper()
+
+		kind, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || kind != "multipart/form-data" {
+			t.Fatalf("an upload went as %q: %v", r.Header.Get("Content-Type"), err)
+		}
+		form, err := multipart.NewReader(strings.NewReader(body), params["boundary"]).ReadForm(1 << 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return form
+	}
+	content := func(f *multipart.FileHeader) string {
+		t.Helper()
+
+		file, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(file)
+		if err != nil || file.Close() != nil {
+			t.Fatal(err)
+		}
+
+		return string(b)
+	}
+
+	r, body := send(upload{note: "the minutes", file: client.File{Name: `notes "v2".txt`, Content: strings.NewReader("hello"), ContentType: "text/plain"}})
+	form := read(r, body)
+	if f := form.File["attachment"]; len(f) != 1 || f[0].Filename != `notes "v2".txt` || f[0].Header.Get("Content-Type") != "text/plain" || content(f[0]) != "hello" {
+		t.Errorf("the file went as %+v", f)
+	}
+	if !slices.Equal(form.Value["note"], []string{"the minutes"}) || r.ContentLength != int64(len(body)) {
+		t.Errorf("note = %q, length %d of %d", form.Value["note"], r.ContentLength, len(body))
+	}
+
+	// no name or type given, from a reader that does not know its length
+	r, body = send(upload{file: client.File{Content: iotest.OneByteReader(strings.NewReader("bytes"))}})
+	form = read(r, body)
+	if f := form.File["attachment"]; len(f) != 1 || f[0].Filename != "attachment" || f[0].Header.Get("Content-Type") != "application/octet-stream" || content(f[0]) != "bytes" || r.ContentLength != -1 {
+		t.Errorf("a bare file went as %+v, length %d", f, r.ContentLength)
+	}
+
+	// text alone
+	r, body = send(upload{note: "only this"})
+	if form = read(r, body); !slices.Equal(form.Value["note"], []string{"only this"}) || len(form.File) != 0 {
+		t.Errorf("text alone went as %+v", form)
+	}
+
+	if r, body = send(upload{}); body != "" || r.Header.Get("Content-Type") != "" {
+		t.Errorf("nothing set sent %q as %q", body, r.Header.Get("Content-Type"))
+	}
+}
+
+// Text alone is held, so an upload of it turned away before it was acted on can be sent again; a file is read once, and cannot.
+func TestUploadHeld(t *testing.T) {
+	t.Parallel()
+
+	c, _ := serve(t, arr, client.Bearer("t"), func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	for name, tc := range map[string]struct {
+		options upload
+		held    bool
+	}{
+		"text alone":  {upload{note: "kept"}, true},
+		"with a file": {upload{note: "kept", file: client.File{Content: strings.NewReader("once")}}, false},
+	} {
+		req, err := c.NewRequest(t.Context(), client.RequestOptions{HTTPMethod: http.MethodPost, Path: "/login", OptionsObject: tc.options})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (req.GetBody != nil) != tc.held {
+			t.Errorf("%s: held %t, want %t", name, req.GetBody != nil, tc.held)
+		}
+		if !tc.held {
+			continue
+		}
+
+		first, _ := io.ReadAll(req.Body)
+		again, err := req.GetBody()
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, _ := io.ReadAll(again)
+		if !bytes.Equal(first, second) || !bytes.Contains(second, []byte("kept")) {
+			t.Errorf("%s: sent %q, then %q", name, first, second)
+		}
+	}
+}
+
+// A list's total is read from the header a server gives it in, and is 0 when there is none or it is no count.
+func TestHeaderTotal(t *testing.T) {
+	t.Parallel()
+
+	for value, want := range map[string]int{"137": 137, "": 0, "many": 0, "-1": 0} {
+		resp := &http.Response{Header: http.Header{}}
+		resp.Header.Set("X-Total-Count", value)
+		if got := client.HeaderTotal(resp, "x-total-count"); got != want {
+			t.Errorf("a total of %q = %d, want %d", value, got, want)
+		}
+	}
+	if got := client.HeaderTotal(nil, "X-Total-Count"); got != 0 {
+		t.Errorf("no response = %d, want 0", got)
+	}
+}
+
+// A download a service that answers 200 to everything refuses comes back as the refusal; a real file comes back whole, JSON or not.
+func TestOutcomeFile(t *testing.T) {
+	t.Parallel()
+
+	svc := client.Service{Name: "Dns", Outcome: &client.Outcome{Field: "status", Failures: map[string]string{"error": "the server refused the call"}, Message: "errorMessage"}}
+	sent := func(contentType, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", contentType)
+			_, _ = io.WriteString(w, body)
+		}
+	}
+	download := get("/api/zones/export")
+	download.StreamResponse = true
+
+	refusal := `{"server": "ns1", "status": "error", "errorMessage": "No such zone was found: missing.com"}`
+	for _, tc := range []struct{ name, contentType, body, refused string }{
+		{"a refusal", "application/json; charset=utf-8", refusal, "No such zone was found: missing.com"},
+		{"a zone file", "text/plain", "$ORIGIN example.com.\n", ""},
+		{"a file of JSON", "application/json", `{"status": "ok", "zones": []}`, ""},
+		{"a refusal's words as text", "text/plain", refusal, ""},
+		{"JSON too big to be a refusal", "application/json", `{"status": "error", "pad": "` + strings.Repeat("a", 70<<10) + `"}`, ""},
+	} {
+		c, _ := serve(t, svc, client.Bearer("t"), sent(tc.contentType, tc.body))
+		resp, err := execute(t, c, download)
+		if tc.refused != "" {
+			if client.OutcomeValue(err) != "error" || !strings.Contains(err.Error(), tc.refused) || resp == nil {
+				t.Errorf("%s = %v, want the refusal", tc.name, err)
+			}
+
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s = %v, want the file", tc.name, err)
+
+			continue
+		}
+		got, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if string(got) != tc.body {
+			t.Errorf("%s came back as %d bytes, want the %d sent", tc.name, len(got), len(tc.body))
+		}
 	}
 }
 
