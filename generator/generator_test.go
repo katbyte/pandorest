@@ -1149,6 +1149,129 @@ func TestWindows(t *testing.T) {
 	goTool(t, dir+"/...", "test")
 }
 
+// A document that writes a choice of records as a record naming its members by a field's value, each member built from it with allOf
+// (UniFi), generates the choice as a union and each member whole: a test written into the package reads a list of them, each as its
+// own member, and sends one back.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestRecordsMadeOfParts(t *testing.T) {
+	ref := func(name string) string { return `{"$ref": "#/components/schemas/` + name + `"}` }
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+    "/rules": {"get": {"operationId": "ListRules", "tags": ["Rules"], "responses": {"200": {"content": {"application/json": {"schema": {"type": "object", "properties": {"data": {"type": "array", "items": ` + ref("Rule") + `}}}}}}}},
+      "post": {"operationId": "CreateRule", "tags": ["Rules"], "requestBody": {"content": {"application/json": {"schema": ` + ref("Rule") + `}}}, "responses": {"200": {"content": {"application/json": {"schema": ` + ref("Rule") + `}}}}}}},
+  "components": {"schemas": {
+    "Rule": {"type": "object", "required": ["type"], "properties": {"type": {"type": "string"}, "name": {"type": "string"}, "filter": {}},
+      "discriminator": {"propertyName": "type", "mapping": {"IPV4": "#/components/schemas/IPRule", "MAC": "#/components/schemas/MACRule", "ANY": "#/components/schemas/AnyRule"}}},
+    "IPRule": {"allOf": [` + ref("Rule") + `, {"type": "object", "properties": {"filter": ` + ref("Endpoint") + `, "ports": {"type": "array", "items": {"type": "integer"}}}}]},
+    "MACRule": {"allOf": [` + ref("Rule") + `, {"type": "object", "properties": {"mac": {"type": "string"}}}]},
+    "AnyRule": {"allOf": [` + ref("Rule") + `]},
+    "Endpoint": {"type": "object", "properties": {"address": {"type": "string"}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := importer.FromSpec(config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey", TypedUnions: true}, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := generateInModule(t, svc, generator.Options{})
+	if err := os.WriteFile(filepath.Join(dir, "rules_test.go"), []byte(rulesTest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	for file, wants := range map[string][]string{
+		"rules_model_rule.go":     {"type Rule struct {\n\tclient.Union\n}", `func (u Rule) Kind() string { return u.Union.Kind("type") }`, `return client.UnionAs[IPRule](u.Union, "type", "IPV4")`, "AsAnyRule() (AnyRule, error)"},
+		"common_model_iprule.go":  {"Filter *Endpoint", "Name   string", "Ports  []int", "Type   string"},
+		"common_model_anyrule.go": {"Filter any", "Name   string", "Type   string"},
+	} {
+		src := read(t, dir, file)
+		for _, want := range wants {
+			if !strings.Contains(src, want) {
+				t.Errorf("%s lacks %q:\n%s", file, want, src)
+			}
+		}
+	}
+
+	dir = generateInModule(t, svc, generator.Options{Grouped: true, ImportPath: "github.com/katbyte/pandorest/generator/testdata/mini"})
+	goTool(t, dir+"/...", "vet")
+	goTool(t, dir+"/...", "test")
+}
+
+// rulesTest is a test written into the generated package: a server lists one rule of each kind, read as its own member with the
+// fields only that member has, and takes one sent as a member.
+const rulesTest = `package mini
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/katbyte/pandorest/client"
+)
+
+func TestRules(t *testing.T) {
+	t.Parallel()
+
+	var sent string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			body, _ := io.ReadAll(r.Body)
+			sent = string(body)
+			_, _ = w.Write(body)
+
+			return
+		}
+		_, _ = w.Write([]byte("{\"data\": [{\"type\": \"IPV4\", \"name\": \"web\", \"filter\": {\"address\": \"10.0.0.1\"}, \"ports\": [80, 443]}, {\"type\": \"MAC\", \"name\": \"printer\", \"mac\": \"aa:bb\"}, {\"type\": \"ANY\", \"name\": \"rest\"}, {\"type\": \"NEW\"}]}"))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := New(srv.URL, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listed, err := c.ListRules(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := listed.Answer.Data
+	if len(rules) != 4 || rules[0].Kind() != "IPV4" || rules[1].Kind() != "MAC" || rules[2].Kind() != "ANY" || rules[3].Kind() != "NEW" {
+		t.Fatalf("the rules = %+v", rules)
+	}
+	if ip, err := rules[0].AsIPRule(); err != nil || ip.Name != "web" || ip.Filter.Address != "10.0.0.1" || len(ip.Ports) != 2 || ip.Ports[1] != 443 {
+		t.Errorf("the IP rule = %+v, %v", ip, err)
+	}
+	if mac, err := rules[1].AsMACRule(); err != nil || mac.Name != "printer" || mac.Mac != "aa:bb" {
+		t.Errorf("the MAC rule = %+v, %v", mac, err)
+	}
+	if anyRule, err := rules[2].AsAnyRule(); err != nil || anyRule.Name != "rest" {
+		t.Errorf("the plain rule = %+v, %v", anyRule, err)
+	}
+	// a rule of one kind is not handed over as another, nor is one of a kind the document does not name
+	if _, err := rules[1].AsIPRule(); err == nil {
+		t.Error("a MAC rule was handed over as an IP rule")
+	}
+	if _, err := rules[3].AsAnyRule(); err == nil {
+		t.Error("a rule of a kind the document does not name was handed over")
+	}
+
+	union, err := client.UnionOf(MACRule{Type: "MAC", Name: "phone", Mac: "cc:dd"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := c.CreateRule(t.Context(), Rule{Union: union})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mac, err := made.Answer.AsMACRule(); err != nil || mac.Mac != "cc:dd" || sent != "{\"mac\":\"cc:dd\",\"name\":\"phone\",\"type\":\"MAC\"}" {
+		t.Errorf("the rule made = %+v, %v; the server read %s", mac, err, sent)
+	}
+}
+`
+
 // windowsTest is a test written into the generated package: nine rows behind servers that page as real ones do, each read a window at
 // a time through the generated method, which must give the rows asked for and the true total.
 const windowsTest = `package mini

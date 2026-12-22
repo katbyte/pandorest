@@ -1142,6 +1142,104 @@ func TestSecondName(t *testing.T) {
 	}
 }
 
+// A record made of parts is one plain record, a property declared in place winning over one from a part referred to. With TypedUnions
+// a record that only names its members by a field's value is the choice of them, as UniFi writes one, and a member that is nothing
+// but that record again is a record of its own. Without it the record keeps its own fields, and the document is left as it came.
+func TestRecordsMadeOfParts(t *testing.T) {
+	t.Parallel()
+
+	ref := func(name string) string { return `{"$ref": "#/components/schemas/` + name + `"}` }
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+  "/rules": {"get": {"operationId": "GetRule", "tags": ["Rules"], "responses": {"200": {"content": {"application/json": {"schema": ` + ref("Rule") + `}}}}}}},
+  "components": {"schemas": {
+    "Rule": {"type": "object", "required": ["type"], "properties": {"type": {"type": "string"}, "name": {"type": "string"}, "filter": {}},
+      "discriminator": {"propertyName": "type", "mapping": {"IP": "#/components/schemas/IPRule", "IPV6": "#/components/schemas/IPRule", "MAC": "#/components/schemas/MACRule", "ANY": "#/components/schemas/AnyRule", "LOOSE": "#/components/schemas/LooseRule"}}},
+    "IPRule": {"allOf": [` + ref("Rule") + `, {"type": "object", "properties": {"filter": {"type": "string"}, "port": {"type": "integer"}}}, ` + ref("Rule") + `], "required": ["port"]},
+    "MACRule": {"allOf": [` + ref("Named") + `, ` + ref("Rule") + `, {"type": "object", "properties": {"mac": {"type": "string"}}}]},
+    "AnyRule": {"allOf": [` + ref("Rule") + `]},
+    "LooseRule": {"type": "object", "properties": {"type": {"type": "string"}, "note": {"type": "string"}}},
+    "Named": {"allOf": [{"type": "object", "properties": {"name": {"type": "integer"}}}, {"required": ["name"]}]},
+    "Again": {"allOf": [` + ref("Rule") + `]},
+    "Mode": {"type": "string", "enum": ["a", "b"]},
+    "Odd": {"allOf": [` + ref("Rule") + `, ` + ref("Mode") + `]},
+    "Broken": {"type": "object", "properties": {"kind": {"type": "string"}, "rule": ` + ref("Again") + `}, "discriminator": {"propertyName": "kind", "mapping": {"A": "#/components/schemas/Mode"}}},
+    "Lost": {"type": "object", "properties": {"kind": {"type": "string"}}, "discriminator": {"propertyName": "kind", "mapping": {"A": "#/components/schemas/Gone"}}},
+    "Nested": {"type": "object", "properties": {"kind": {"type": "string"}}, "discriminator": {"propertyName": "kind", "mapping": {"A": "Rule"}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := func(m *definitions.Model) (out []string) {
+		for _, f := range m.Fields {
+			out = append(out, f.JSONName+" "+string(f.Type.Type))
+		}
+
+		return out
+	}
+	cfg := config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, SendRequired: true}
+
+	for range 2 {
+		var warnings []string
+		svc, err := FromSpec(cfg, spec, nil, func(line string) { warnings = append(warnings, line) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		models := svc.Models()
+
+		// the parts in one record whatever the setting: the type the member gives filter, and the first part's name
+		for name, want := range map[string][]string{
+			"IPRule":  {"filter String", "name String", "port Integer", "type String"},
+			"MACRule": {"filter Any", "mac String", "name Integer", "type String"},
+			"Named":   {"name Integer"},
+			"Odd":     nil,
+		} {
+			if got := names(models[name]); !slices.Equal(got, want) {
+				t.Errorf("TypedUnions %t: %s = %q, want %q", cfg.TypedUnions, name, got, want)
+			}
+		}
+		if port, typ := find(models["IPRule"].Fields, func(f definitions.Field) bool { return f.JSONName == "port" }), find(models["IPRule"].Fields, func(f definitions.Field) bool { return f.JSONName == "type" }); !port.Required || !typ.Required {
+			t.Errorf("TypedUnions %t: IPRule's port and type are required: %+v %+v", cfg.TypedUnions, port, typ)
+		}
+
+		rule, answer := models["Rule"], svc.Operations()[0].Response.Type
+		if !cfg.TypedUnions {
+			if len(rule.Fields) != 3 || len(rule.Members) != 0 || models["AnyRule"] != nil || models["Again"] != nil || len(warnings) != 0 {
+				t.Errorf("without TypedUnions: Rule = %+v, AnyRule = %+v, warnings %q", rule, models["AnyRule"], warnings)
+			}
+			cfg.TypedUnions = true
+
+			continue
+		}
+
+		// each member once, in the order of the values that name it, with every value that does
+		want := []definitions.Member{{Model: "AnyRule", Kinds: []string{"ANY"}}, {Model: "IPRule", Kinds: []string{"IP", "IPV6"}}, {Model: "LooseRule", Kinds: []string{"LOOSE"}}, {Model: "MACRule", Kinds: []string{"MAC"}}}
+		if rule.Discriminator != "type" || len(rule.Fields) != 0 || !slices.EqualFunc(rule.Members, want, func(a, b definitions.Member) bool { return a.Model == b.Model && slices.Equal(a.Kinds, b.Kinds) }) {
+			t.Errorf("Rule = %+v", rule)
+		}
+		if answer.ReferenceName != "Rule" || !slices.Equal(names(models["AnyRule"]), []string{"filter Any", "name String", "type String"}) || models["Again"] != nil {
+			t.Errorf("the answer is %s, AnyRule = %q, Again = %+v", answer, names(models["AnyRule"]), models["Again"])
+		}
+
+		// a second name for the record is the choice, and a record whose member is no record keeps its own fields and says so
+		broken := models["Broken"]
+		if len(broken.Fields) != 2 || broken.Fields[1].Type.ReferenceName != "Rule" || len(models["Lost"].Fields) != 1 || len(models["Nested"].Fields) != 1 || len(warnings) != 3 {
+			t.Errorf("Broken = %+v, warnings %q", broken, warnings)
+		}
+		for _, want := range []string{
+			`Broken is read as its own fields, not as the choice of records its kind names: "A" names Mode, which is not a record`,
+			`Lost is read as its own fields, not as the choice of records its kind names: "A" names Gone, which the document does not have`,
+			`Nested is read as its own fields, not as the choice of records its kind names: "A" names Rule, which is a choice of records itself`,
+		} {
+			if !strings.Contains(strings.Join(warnings, "\n"), want) {
+				t.Errorf("no warning %q in %q", want, warnings)
+			}
+		}
+	}
+
+	if rule := spec.Components.Schemas["Rule"]; len(rule.Properties) != 3 || len(rule.OneOf) != 0 || len(spec.Components.Schemas["IPRule"].AllOf) != 3 {
+		t.Error("the document handed in was changed")
+	}
+}
+
 // A Swagger 2.0 document, vendored as <name>-swagger-<version>.json, is read by the swagger loader: its calls sit under basePath and
 // keep the version the document gives.
 func TestImportSwaggerFromFile(t *testing.T) {

@@ -115,6 +115,7 @@ func FromSpec(cfg config.Service, spec *openapi.Spec, applied []string, log func
 	}
 
 	im.checkWords()
+	im.foldParts()
 	im.importSchemas()
 	groups := im.importOperations()
 	im.checkReads()

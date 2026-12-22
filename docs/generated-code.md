@@ -109,6 +109,8 @@ n, err := c.Pool.QueryCount(ctx, nil, truenas.PoolQueryOptions{})           // n
 
 A value the document declares as one of several records is raw JSON for the caller to decode, unless the service sets `TypedUnions`. Then it is a type of its own, holding the record as it came, with a method per member that hands the record over as that member, and `Kind` where the document says which field the records name themselves by: a record of another kind is an error naming both, and without such a field a member of another shape fails on the key the member has no field for. One is built from a member with `client.UnionOf`, which writes the member as given, so the caller sets the field the record names itself by (`Type: "S3"`). A member of a union that is sent is a sent record: its flags are pointers, left out unless set.
 
+Some documents write the choice the other way round, as UniFi does: a record that lists which record each value of a field means, each of those built from it with `allOf`. With `TypedUnions` that record is the same kind of type, and each member holds the shared fields beside its own.
+
 ```go
 provider := entry.Credentials.Provider          // truenas.CloudSyncCredentialsCreateProvider
 switch provider.Kind() {
