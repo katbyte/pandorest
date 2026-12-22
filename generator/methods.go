@@ -1122,7 +1122,7 @@ func (g *gen) writeCompleteMethod(b *strings.Builder, o *definitions.Operation, 
 	b.WriteString("\t\tif err != nil {\n\t\t\treturn result, fmt.Errorf(\"loading results: %w\", err)\n\t\t}\n")
 	fmt.Fprintf(b, "\t\tif %s {\n\t\t\treturn result, nil\n\t\t}\n", pageEmpty(p))
 	fmt.Fprintf(b, "\t\tresult.Items = append(result.Items, %s...)\n", pageItems(p))
-	writePageEnd(b, p, ov, "\t\t", "len(result.Items)", "return result, nil")
+	writePageEnd(b, p, ov, "\t\t", "len(result.Items)", "return result, nil", g.pageTotal(o))
 	b.WriteString("\t}\n}\n")
 }
 
@@ -1187,11 +1187,7 @@ func (g *gen) writeWindowMethod(b *strings.Builder, o *definitions.Operation, op
 	b.WriteString("\t\tresult.LatestHttpResponse = page.HttpResponse\n")
 	fmt.Fprintf(b, "\t\tif failed != nil {\n\t\t\treturn client.Page[%s]{}, failed\n\t\t}\n", item)
 
-	// the answer's own total, as the count a window takes
-	answer := "page.Answer." + p.TotalField
-	if m := g.models[o.Response.Type.ReferenceName]; m != nil && slices.ContainsFunc(m.Fields, func(f definitions.Field) bool { return f.Name == p.TotalField && f.Type.Type == definitions.Integer64 }) {
-		answer = "int(" + answer + ")"
-	}
+	answer := g.pageTotal(o)
 	switch {
 	case p.TotalHeader != "" && p.ItemsField == "":
 		fmt.Fprintf(b, "\t\ttotal, known := client.HeaderCount(page.HttpResponse, %q)\n\n", p.TotalHeader)
@@ -1242,7 +1238,7 @@ func (g *gen) writeEachMethod(b *strings.Builder, o *definitions.Operation, opti
 	if countsLoaded(p) {
 		fmt.Fprintf(b, "\t\t\tloaded += len(%s)\n", pageItems(p))
 	}
-	writePageEnd(b, p, ov, "\t\t\t", "loaded", "return")
+	writePageEnd(b, p, ov, "\t\t\t", "loaded", "return", g.pageTotal(o))
 	b.WriteString("\t\t}\n\t}\n}\n")
 }
 
@@ -1271,8 +1267,9 @@ func writePageSetup(b *strings.Builder, p *definitions.Pageable, ov, in string) 
 // writePageEnd writes how a walk ends after a page, and moves to the next:
 // a short page is the last, and so is reaching the total when the server
 // reports one. loaded is the expression for how many results the walk has
-// handed out, which the walk by page number without a page size compares; ret is the return statement that ends the walk.
-func writePageEnd(b *strings.Builder, p *definitions.Pageable, ov, in, loaded, ret string) {
+// handed out, which the walk by page number without a page size compares; ret is the return statement that ends the walk, and total
+// the answer's own total as an int.
+func writePageEnd(b *strings.Builder, p *definitions.Pageable, ov, in, loaded, ret, total string) {
 	if p.TotalHeader != "" {
 		writeHeaderPageEnd(b, p, ov, in, loaded, ret)
 
@@ -1284,20 +1281,30 @@ func writePageEnd(b *strings.Builder, p *definitions.Pageable, ov, in, loaded, r
 		fmt.Fprintf(b, "%s// the first page says how long a page is; a shorter one is the last, and\n", in)
 		fmt.Fprintf(b, "%s// so is the page that reaches the total, when the server reports one\n", in)
 		fmt.Fprintf(b, "%[2]sif limit == 0 {\n%[2]s\tlimit = len(page.Answer.%[1]s)\n%[2]s}\n", p.ItemsField, in)
-		fmt.Fprintf(b, "%[3]sif len(page.Answer.%[1]s) < limit || page.Answer.%[2]s > 0 && %[4]s >= page.Answer.%[2]s {\n%[3]s\t%[5]s\n%[3]s}\n", p.ItemsField, p.TotalField, in, loaded, ret)
+		fmt.Fprintf(b, "%[3]sif len(page.Answer.%[1]s) < limit || %[2]s > 0 && %[4]s >= %[2]s {\n%[3]s\t%[5]s\n%[3]s}\n", p.ItemsField, total, in, loaded, ret)
 		fmt.Fprintf(b, "%snumber++\n", in)
 	case p.ByPage:
 		fmt.Fprintf(b, "%s// a short page is the last; so is the page that reaches the total, when\n", in)
 		fmt.Fprintf(b, "%s// the server reports one\n", in)
-		fmt.Fprintf(b, "%[3]sif len(page.Answer.%[1]s) < limit || page.Answer.%[2]s > 0 && %[4]s*limit >= page.Answer.%[2]s {\n%[3]s\t%[5]s\n%[3]s}\n", p.ItemsField, p.TotalField, in, pagesLoaded(p), ret)
+		fmt.Fprintf(b, "%[3]sif len(page.Answer.%[1]s) < limit || %[2]s > 0 && %[4]s*limit >= %[2]s {\n%[3]s\t%[5]s\n%[3]s}\n", p.ItemsField, total, in, pagesLoaded(p), ret)
 		// options holds a pointer to number, so the next call asks for the next page
 		fmt.Fprintf(b, "%snumber++\n", in)
 	default:
 		fmt.Fprintf(b, "%[4]sstart += len(page.Answer.%[1]s)\n%[4]s%[2]s.%[3]s = &start\n", p.ItemsField, ov, p.StartIndexOption, in)
 		fmt.Fprintf(b, "%s// a short page is the last; so is reaching the total, when the server\n", in)
 		fmt.Fprintf(b, "%s// reports one (a list may report 0 whatever it holds)\n", in)
-		fmt.Fprintf(b, "%[3]sif len(page.Answer.%[1]s) < limit || page.Answer.%[2]s > 0 && start >= page.Answer.%[2]s {\n%[3]s\t%[4]s\n%[3]s}\n", p.ItemsField, p.TotalField, in, ret)
+		fmt.Fprintf(b, "%[3]sif len(page.Answer.%[1]s) < limit || %[2]s > 0 && start >= %[2]s {\n%[3]s\t%[4]s\n%[3]s}\n", p.ItemsField, total, in, ret)
 	}
+}
+
+// pageTotal is the total a list's answer gives, as Go source for an int: a wide count is narrowed, since a walk counts in ints.
+func (g *gen) pageTotal(o *definitions.Operation) string {
+	p, total := o.Pageable, "page.Answer."+o.Pageable.TotalField
+	if m := g.models[o.Response.Type.ReferenceName]; m != nil && slices.ContainsFunc(m.Fields, func(f definitions.Field) bool { return f.Name == p.TotalField && f.Type.Type == definitions.Integer64 }) {
+		return "int(" + total + ")"
+	}
+
+	return total
 }
 
 // pageItems is a page's results as Go source: the list its answer holds, or the answer itself when the list is all of it.

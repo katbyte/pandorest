@@ -1,3 +1,7 @@
+## Unreleased
+
+- **A list's total may be a 64-bit count in the answer,** as UniFi sends, and the list still gets its pagers.
+
 ## v0.18.0 (2026-12-21)
 
 - **Swagger 2.0 documents are read,** as Forgejo and Gitea publish. Set `Document` to `config.SwaggerDocument`.

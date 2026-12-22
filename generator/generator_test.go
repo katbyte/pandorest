@@ -1080,12 +1080,15 @@ func TestWindows(t *testing.T) {
 
 		return `{"get": {"operationId": "` + id + `", "tags": ["Lists"], "parameters": [` + params + `], "responses": {"200": {"content": {"application/json": {"schema": ` + answer + `}}}}}}`
 	}
-	rows := `{"type": "array", "items": {"$ref": "#/components/schemas/Row"}}`
+	rows, wide := `{"type": "array", "items": {"$ref": "#/components/schemas/Row"}}`, `{"type": "integer", "format": "int64"}`
 	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
     "/repos": ` + list("ListRepos", "page", "limit", rows) + `,
     "/runs": ` + list("ListRuns", "page", "limit", `{"type": "object", "properties": {"workflow_runs": `+rows+`, "total_count": {"type": "integer", "format": "int64"}}}`) + `,
     "/items": ` + list("GetItems", "startIndex", "count", `{"type": "object", "properties": {"Items": `+rows+`, "TotalRecordCount": {"type": "integer"}}}`) + `,
-    "/popular": ` + list("GetPopular", "pageNumber", "", `{"type": "object", "properties": {"results": `+rows+`, "total_results": {"type": "integer"}}}`) + `},
+    "/popular": ` + list("GetPopular", "pageNumber", "", `{"type": "object", "properties": {"results": `+rows+`, "total_results": {"type": "integer"}}}`) + `,
+    "/wide": ` + list("ListWide", "offset", "limit", `{"type": "object", "properties": {"offset": `+wide+`, "limit": {"type": "integer"}, "totalCount": `+wide+`, "data": `+rows+`}}`) + `,
+    "/widepages": ` + list("ListWidePages", "pageIndex", "pageSize", `{"type": "object", "properties": {"rows": `+rows+`, "total": `+wide+`}}`) + `,
+    "/widefixed": ` + list("ListWideFixed", "pageNo", "", `{"type": "object", "properties": {"rows": `+rows+`, "total": `+wide+`}}`) + `},
   "components": {"schemas": {"Row": {"type": "object", "properties": {"id": {"type": "integer"}}}}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -1093,6 +1096,10 @@ func TestWindows(t *testing.T) {
 	cfg := config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey", Paging: &config.Paging{Start: "page", Limit: "limit", ByPage: true, TotalHeader: "X-Total-Count", Total: "total_count"}, Pagings: []config.Paging{
 		{Start: "startIndex", Limit: "count", Items: "Items", Total: "TotalRecordCount"},
 		{Start: "pageNumber", Items: "results", Total: "total_results", ByPage: true},
+		// a total that is a wide count with no header beside it (UniFi's totalCount), in each way a walk ends on one
+		{Start: "offset", Limit: "limit", Items: "data", Total: "totalCount"},
+		{Start: "pageIndex", Limit: "pageSize", Items: "rows", Total: "total", ByPage: true},
+		{Start: "pageNo", Items: "rows", Total: "total", ByPage: true},
 	}}
 	svc, err := importer.FromSpec(cfg, spec, nil, nil)
 	if err != nil {
@@ -1122,6 +1129,9 @@ func TestWindows(t *testing.T) {
 		"lists_method_listruns.go":       {"if !known {", "total, known = int(page.Answer.TotalCount), int(page.Answer.TotalCount) >= len(page.Answer.WorkflowRuns)"},
 		"lists_method_getitems.go":       {"client.WindowByIndex(offset, limit, func(start, size int) (client.Page[Row], error) {", "option.StartIndex = &start\n\t\toption.Count = &size\n", "Known: page.Answer.TotalRecordCount >= len(page.Answer.Items)}"},
 		"lists_method_getpopular.go":     {"client.WindowByNumber(offset, limit, 1, 0, func(number, _ int) (client.Page[Row], error) {"},
+		"lists_method_listwide.go":       {"int(page.Answer.TotalCount) > 0 && start >= int(page.Answer.TotalCount) {", "Total: int(page.Answer.TotalCount), Known: int(page.Answer.TotalCount) >= len(page.Answer.Data)}"},
+		"lists_method_listwidepages.go":  {"int(page.Answer.Total) > 0 && number*limit >= int(page.Answer.Total) {"},
+		"lists_method_listwidefixed.go":  {"int(page.Answer.Total) > 0 && len(result.Items) >= int(page.Answer.Total) {"},
 		"lists_method_getitems_test.go":  {`c.GetItemsWindow(t.Context(), 0, 1, GetItemsOptions{})`, `!slices.Equal(*starts, []string{"0"})`},
 		"lists_method_listrepos_test.go": {`!slices.Equal(*starts, []string{"1"})`},
 		"doc.go":                         {"A <Name>Window loads results offset to offset+limit"},

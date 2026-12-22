@@ -748,8 +748,8 @@ func (im *importer) pageable(o *definitions.Operation, paging *config.Paging) (p
 		case f.Type.Type == definitions.List && f.Type.NestedItem != nil && (paging.Items == "" || strings.EqualFold(f.JSONName, paging.Items)):
 			items = f
 			lists++
-		// a total beside a header is one a window alone reads, which takes a wide count too (Forgejo's total_count)
-		case strings.EqualFold(f.JSONName, paging.Total) && (f.Type.Type == definitions.Integer || f.Type.Type == definitions.Integer64 && paging.TotalHeader != ""):
+		// a total may be a wide count (UniFi's totalCount, Forgejo's total_count), which the generated code reads as an int
+		case strings.EqualFold(f.JSONName, paging.Total) && (f.Type.Type == definitions.Integer || f.Type.Type == definitions.Integer64):
 			total = f
 		}
 	}
