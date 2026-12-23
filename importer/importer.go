@@ -261,7 +261,7 @@ func (im *importer) keepNull(groups map[string]*definitions.Group) {
 
 // plain is whether a type is a boolean, a string or a number, which are what a pointer keeps the null of.
 func plain(t definitions.TypeRef) bool {
-	return t.Numeric() || t.Type == definitions.String || t.Type == definitions.Boolean
+	return t.Numeric() || t.Type == definitions.String || t.Type == definitions.Boolean || t.Type == definitions.Flag
 }
 
 // sendNull marks every field the document says may be null, in the records a request sends, for the generator to hold as a

@@ -404,6 +404,10 @@ type Service struct {
 	// list that pages, and a document that adds a second parameter changes
 	// the operation's shape at the next generation.
 	InlineSingleOptions bool
+	// Flags is for a server that writes a yes or no as 1 or 0 and takes one so in a query (Proxmox VE). Every yes or no in a record or
+	// an answer is a client.Flag, which reads 1 and 0 as well as true and false: a bool underneath, written as true or false. An
+	// option stays a plain bool and is sent as 1 or 0.
+	Flags bool
 	// OptionsByName gives each options struct Names and With, which set an option by the name it is sent as, from text: for a caller
 	// that holds names and text, as a record's fields or a server's settings come (Technitium), and would otherwise find the Go field
 	// for each by hand.

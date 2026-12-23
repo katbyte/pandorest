@@ -288,6 +288,8 @@ func (g *gen) goType(t definitions.TypeRef) string {
 	switch t.Type {
 	case definitions.Boolean:
 		return "bool"
+	case definitions.Flag:
+		return "client.Flag"
 	case definitions.Integer:
 		return "int"
 	case definitions.Integer64:
@@ -380,6 +382,10 @@ func (g *gen) heldType(t definitions.TypeRef) string {
 // pointer where boolPointer says, the rest by value. A list whose nulls are kept holds each item by pointer. One that may be sent as null
 // (SendsNull) is a client.Nullable of its type.
 func (g *gen) fieldType(m *definitions.Model, f *definitions.Field) string {
+	if f.Numbered {
+		return "map[int]" + g.goType(f.Type)
+	}
+
 	list := ""
 	if f.KeepsNull && f.Type.Type == definitions.List && f.Type.NestedItem != nil {
 		list = "[]*" + g.goType(*f.Type.NestedItem)
@@ -397,6 +403,11 @@ func (g *gen) fieldType(m *definitions.Model, f *definitions.Field) string {
 	return g.heldType(f.Type)
 }
 
+// yesOrNo reports whether a type is a boolean, plain or one that also reads 1 and 0.
+func yesOrNo(t definitions.TypeRef) bool {
+	return t.Type == definitions.Boolean || t.Type == definitions.Flag
+}
+
 // boolPointer says when a boolean is held by pointer: when the document
 // declares it nullable or KeepNull names it; and in a model a request body
 // reaches, unless the model is written back whole or the field is required,
@@ -406,7 +417,7 @@ func (g *gen) fieldType(m *definitions.Model, f *definitions.Field) string {
 // booleans by value, false when the server left them out, which is what
 // every caller read them as through a helper.
 func (g *gen) boolPointer(m *definitions.Model, f *definitions.Field) bool {
-	if f.Type.Type != definitions.Boolean || f.SendsNull {
+	if !yesOrNo(f.Type) || f.SendsNull {
 		return false
 	}
 
@@ -427,7 +438,7 @@ func (g *gen) fieldTag(m *definitions.Model, f *definitions.Field) string {
 	if f.SendsNull && !f.Required {
 		return f.JSONName + ",omitzero"
 	}
-	if f.Required || (f.Type.Type == definitions.Boolean && !g.boolPointer(m, f)) {
+	if f.Required || (yesOrNo(f.Type) && !g.boolPointer(m, f)) {
 		return f.JSONName
 	}
 	if union := g.models[f.Type.ReferenceName]; f.Type.Type == definitions.Reference && union != nil && len(union.Members) > 0 {

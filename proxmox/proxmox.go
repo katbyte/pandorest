@@ -278,6 +278,8 @@ func (l *loader) schema(s *schema) *openapi.Schema {
 			out.Type, out.Properties = openapi.TypeObject, map[string]*openapi.Schema{}
 		}
 		out.Properties[name] = l.schema(s.Properties[name])
+		// one value written net[n] stands for the keys net0, net1 and so on
+		out.Properties[name].Numbered = strings.HasSuffix(name, openapi.NumberedMark)
 		if !s.Properties[name].Optional {
 			out.Required = append(out.Required, name)
 		}

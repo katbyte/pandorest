@@ -38,7 +38,7 @@ const description = `const apiSchema = [
           {"type": "object", "properties": {"backup-id": {"type": "string"}}}]}]},
         "returns": {"type": "array", "items": {"type": "string"}}},
       "PUT": {"description": "Note a backup.", "parameters": {"allOf": [
-        {"type": "object", "properties": {"node": {"type": "string"}, "notes": {"type": "string"}}},
+        {"type": "object", "properties": {"node": {"type": "string"}, "notes": {"type": "string"}, "net[n]": {"type": "string", "optional": 1}}},
         {"type": "object", "properties": {"ns": {"type": "string", "optional": 1}}}]}, "returns": {"type": "null"}}}}]}
 ];
 
@@ -97,8 +97,13 @@ func TestParse(t *testing.T) {
 		t.Errorf("GET files takes %q", params)
 	}
 	note := spec.Operation("PUT", "/api2/json/nodes/{node}/files")
-	if body := note.RequestBody.Content["application/json"].Schema; len(note.Parameters) != 1 || len(body.Properties) != 2 || !slices.Equal(body.Required, []string{"notes"}) {
+	body = note.RequestBody.Content["application/json"].Schema
+	if len(note.Parameters) != 1 || len(body.Properties) != 3 || !slices.Equal(body.Required, []string{"notes"}) {
 		t.Errorf("PUT files takes %+v, body %+v", note.Parameters, body)
+	}
+	// a value named net[n] stands for the keys net0, net1 and so on, and is marked so
+	if !body.Properties["net[n]"].Numbered || body.Properties["notes"].Numbered {
+		t.Errorf("net[n] is numbered %t, notes %t", body.Properties["net[n]"].Numbered, body.Properties["notes"].Numbered)
 	}
 }
 

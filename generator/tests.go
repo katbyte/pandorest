@@ -647,6 +647,8 @@ func (g *gen) sampleOption(opt definitions.Option) (expr string, wire []string, 
 	switch opt.Type.Type {
 	case definitions.Boolean:
 		return "new(true)", []string{"true"}, true
+	case definitions.Flag:
+		return "new(true)", []string{"1"}, true
 	case definitions.Integer:
 		return "new(7)", []string{"7"}, true
 	case definitions.Integer64:
@@ -819,6 +821,9 @@ func (g *gen) sampleJSON(t definitions.TypeRef) string {
 		return "1.5"
 	case definitions.Boolean:
 		return "true"
+	case definitions.Flag:
+		// as the servers that need one write it
+		return "1"
 	case definitions.Reference:
 		if c := g.constants[t.ReferenceName]; c != nil && len(c.Values) > 0 {
 			b, _ := json.Marshal(c.Values[0].Value)
@@ -1130,7 +1135,7 @@ func (g *gen) zeroJSON(m *definitions.Model, f *definitions.Field) (string, bool
 		return "null", true
 	}
 	switch f.Type.Type {
-	case definitions.Boolean:
+	case definitions.Boolean, definitions.Flag:
 		return "false", true
 	case definitions.Integer, definitions.Integer64, definitions.Float, definitions.Double:
 		return "0", true

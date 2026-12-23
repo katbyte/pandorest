@@ -394,6 +394,11 @@ func (im *importer) optionType(s *openapi.Schema) definitions.TypeRef {
 	case openapi.TypeString:
 		return im.stringType(s)
 	case openapi.TypeBoolean:
+		// still a plain bool to the caller, and sent as 1 or 0
+		if im.cfg.Flags {
+			return definitions.TypeRef{Type: definitions.Flag}
+		}
+
 		return definitions.TypeRef{Type: definitions.Boolean}
 	case openapi.TypeInteger:
 		return integerType(s)

@@ -597,7 +597,7 @@ func (g *gen) zeroArgument(a definitions.Argument) string {
 		return "*new(" + a.Type.GoType + ")"
 	case definitions.String:
 		return `""`
-	case definitions.Boolean:
+	case definitions.Boolean, definitions.Flag:
 		return "false"
 	case definitions.Integer, definitions.Integer64, definitions.Float, definitions.Double:
 		return "0"

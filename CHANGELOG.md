@@ -4,6 +4,8 @@
 - **A record made of others with `allOf` holds every part's fields,** where it was empty.
 - **A record that names its members by a field's value is a choice of them,** as UniFi writes one. `TypedUnions` turns it on.
 - **Fixed: a Proxmox Backup Server call lost the values it takes** where they were written as several records together.
+- **A yes or no can be 1 or 0,** as Proxmox VE reads and writes one. `Flags` turns it on.
+- **Numbered keys are one field.** Proxmox VE's `net[n]` is a map by number, read from and written as `net0`, `net1`.
 
 ## v0.18.0 (2026-12-21)
 

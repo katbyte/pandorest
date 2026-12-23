@@ -273,6 +273,10 @@ func (g *gen) checkEmbedded(o *definitions.Operation) {
 // season 0, a backdrop is image 0), and for text the document says is sent
 // empty; the plain type for the rest, whose zero value is not sent.
 func (g *gen) optionType(opt definitions.Option) string {
+	// an option that goes out as 1 or 0 is still a plain yes or no to the caller
+	if opt.Type.Type == definitions.Flag {
+		return "*bool"
+	}
 	if pointed(&opt) {
 		return "*" + g.goType(opt.Type)
 	}
@@ -283,7 +287,7 @@ func (g *gen) optionType(opt definitions.Option) string {
 // pointed reports whether the options struct holds an option by pointer.
 func pointed(opt *definitions.Option) bool {
 	switch opt.Type.Type {
-	case definitions.Boolean, definitions.Integer, definitions.Integer64, definitions.Float, definitions.Double:
+	case definitions.Boolean, definitions.Flag, definitions.Integer, definitions.Integer64, definitions.Float, definitions.Double:
 		return true
 	default:
 		return opt.SendEmpty
@@ -476,7 +480,7 @@ func (g *gen) setFromText(opt definitions.Option) string {
 		}
 
 		return text("")
-	case definitions.Boolean:
+	case definitions.Boolean, definitions.Flag:
 		return "\t\treturn o, client.SetBool(&" + field + ", name, text)\n"
 	case definitions.Integer, definitions.Integer64, definitions.Float, definitions.Double:
 		return "\t\treturn o, client.SetNumber(&" + field + ", name, text)\n"
@@ -517,6 +521,8 @@ func (g *gen) appendOption(o *definitions.Operation, opt definitions.Option) str
 		return fmt.Sprintf("\tif %s.Content != nil {\n\t\tout.AppendFile(%q, %s)\n\t}\n", field, opt.Name, field)
 	case definitions.Boolean:
 		cond, value = field+" != nil", "strconv.FormatBool(*"+field+")"
+	case definitions.Flag:
+		cond, value = field+" != nil", "client.OneOrZero(*"+field+")"
 	case definitions.Integer:
 		cond, value = field+" != nil", "strconv.Itoa(*"+field+")"
 	case definitions.Integer64:

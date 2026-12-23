@@ -1272,6 +1272,276 @@ func TestRules(t *testing.T) {
 }
 `
 
+// With Flags every yes or no in a record or an answer is a client.Flag, which reads the 1 and 0 Proxmox VE writes: by value in a
+// record only answered, by pointer in one sent, in a list, and as a whole answer. An option stays a plain bool and goes out as 1 or
+// 0, since Proxmox VE refuses true there. A generated test answers a whole one as 1, and a test written into the package reads a
+// record of both spellings and sends one.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestFlags(t *testing.T) {
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+    "/guests": {"get": {"operationId": "ListGuests", "tags": ["Guests"], "parameters": [{"name": "full", "in": "query", "schema": {"type": "boolean"}}],
+        "responses": {"200": {"content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Guest"}}}}}}},
+      "post": {"operationId": "CreateGuest", "tags": ["Guests"], "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/NewGuest"}}}},
+        "responses": {"200": {"content": {"application/json": {"schema": {"type": "boolean"}}}}}}}},
+  "components": {"schemas": {
+    "Guest": {"type": "object", "properties": {"name": {"type": "string"}, "template": {"type": "boolean"}, "shared": {"type": "boolean"}, "locks": {"type": "array", "items": {"type": "boolean"}}}},
+    "NewGuest": {"type": "object", "properties": {"name": {"type": "string"}, "start": {"type": "boolean"}, "protect": {"type": "boolean"}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey"}
+
+	// without the setting they are plain
+	svc, err := importer.FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := generateInModule(t, svc, generator.Options{})
+	if src := read(t, dir, "guests_model_guest.go") + read(t, dir, "guests_model_newguest.go"); strings.Contains(src, "Flag") || !strings.Contains(src, "Template bool") {
+		t.Errorf("a flag without Flags:\n%s", src)
+	}
+
+	cfg.Flags = true
+	if svc, err = importer.FromSpec(cfg, spec, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	dir = generateInModule(t, svc, generator.Options{OptionsByName: true})
+	if err := os.WriteFile(filepath.Join(dir, "flags_test.go"), []byte(flagsTest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	for file, wants := range map[string][]string{
+		"guests_model_guest.go":             {"Locks    []client.Flag `json:\"locks,omitzero\"`", "Shared   client.Flag   `json:\"shared\"`", "Template client.Flag   `json:\"template\"`"},
+		"guests_model_newguest.go":          {"Protect *client.Flag `json:\"protect,omitempty\"`", "Start   *client.Flag `json:\"start,omitempty\"`"},
+		"guests_method_listguests.go":       {"Full *bool", `out.Append("full", client.OneOrZero(*o.Full))`, "client.SetBool(&o.Full, name, text)"},
+		"guests_method_createguest.go":      {"Answer       *client.Flag"},
+		"guests_method_createguest_test.go": {`newOperationServer(t, 200, "application/json", "1")`},
+	} {
+		src := read(t, dir, file)
+		for _, want := range wants {
+			if !strings.Contains(src, want) {
+				t.Errorf("%s lacks %q:\n%s", file, want, src)
+			}
+		}
+	}
+
+	dir = generateInModule(t, svc, generator.Options{Grouped: true, ImportPath: "github.com/katbyte/pandorest/generator/testdata/mini"})
+	goTool(t, dir+"/...", "vet")
+	goTool(t, dir+"/...", "test")
+}
+
+// flagsTest is a test written into the generated package: a server that answers its flags as Proxmox VE does, 1 and 0 beside a true,
+// read into a record whose flags work as bools, and a record sent with a flag switched off, which goes as false.
+const flagsTest = `package mini
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/katbyte/pandorest/client"
+)
+
+func TestFlags(t *testing.T) {
+	t.Parallel()
+
+	var sent, asked string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			body, _ := io.ReadAll(r.Body)
+			sent = string(body)
+			_, _ = w.Write([]byte("1"))
+
+			return
+		}
+		asked += r.URL.RawQuery + " "
+		_, _ = w.Write([]byte("[{\"name\": \"web\", \"template\": 1, \"shared\": 0, \"locks\": [1, 0, true]}, {\"name\": \"db\", \"template\": false, \"shared\": \"1\"}]"))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := New(srv.URL, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listed, err := c.ListGuests(t.Context(), ListGuestsOptions{Full: new(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// an option is a plain yes or no to the caller and 1 or 0 to the server, and none when it is left out
+	if _, err := c.ListGuests(t.Context(), ListGuestsOptions{Full: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ListGuests(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if asked != "full=1 full=0  " {
+		t.Errorf("the server was asked %q", asked)
+	}
+	guests := listed.Answer
+	if len(guests) != 2 || !guests[0].Template || guests[0].Shared || len(guests[0].Locks) != 3 || !guests[0].Locks[0] || guests[0].Locks[1] || !guests[0].Locks[2] || guests[1].Template || !guests[1].Shared {
+		t.Fatalf("the guests = %+v", guests)
+	}
+	if plain := bool(guests[0].Template); !plain {
+		t.Error("a flag as a bool is not what it was")
+	}
+
+	made, err := c.CreateGuest(t.Context(), NewGuest{Name: "new", Start: new(client.Flag(false)), Protect: new(client.Flag(true))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if made.Answer == nil || !*made.Answer || sent != "{\"name\":\"new\",\"protect\":true,\"start\":false}" {
+		t.Errorf("made = %v; the server read %s", made.Answer, sent)
+	}
+}
+`
+
+// A property the document marks as a run of numbered keys (Proxmox VE's net[n], sent as net0, net1) is a map by number, read from and
+// written as those keys, beside a plain field whose name begins the same way. A test written into the package reads a guest with a
+// gap in its numbers and sends one; with ExtraKeys too, a key that is neither a field nor numbered is kept beside them.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestNumberedKeys(t *testing.T) {
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+    "/guest": {"get": {"operationId": "GetGuest", "tags": ["Guests"], "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Guest"}}}}}},
+      "put": {"operationId": "SetGuest", "tags": ["Guests"], "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Guest"}}}}, "responses": {"200": {"content": {"application/json": {"schema": {"type": "string"}}}}}}}},
+  "components": {"schemas": {
+    "Guest": {"type": "object", "required": ["net[n]"], "additionalProperties": true, "properties": {"name": {"type": "string"}, "numa": {"type": "boolean"},
+      "net[n]": {"type": "string", "x-numbered": true, "description": "A network card."}, "numa[n]": {"type": "string", "x-numbered": true}, "cores[n]": {"type": "integer", "x-numbered": true},
+      "plain[n]": {"type": "string"}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey", SendRequired: true}
+	svc, err := importer.FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range svc.Models()["Guest"].Fields {
+		if marked := f.Name == "NetN" || f.Name == "NumaN" || f.Name == "CoresN"; f.Numbered != marked || f.Numbered && f.Required {
+			t.Errorf("%s numbered %t required %t", f.Name, f.Numbered, f.Required)
+		}
+	}
+
+	dir := generateInModule(t, svc, generator.Options{})
+	if err := os.WriteFile(filepath.Join(dir, "numbered_test.go"), []byte(numberedTest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	src := read(t, dir, "guests_model_guest.go")
+	for _, want := range []string{"\t// A network card.\n\tNetN   map[int]string `json:\"-\"`", "CoresN map[int]int `json:\"-\"`", "PlainN string         `json:\"plain[n],omitempty\"`", `return client.MarshalNumbered(plain(m), client.Numbered("cores", &m.CoresN), client.Numbered("net", &m.NetN), client.Numbered("numa", &m.NumaN))`, `return client.UnmarshalNumbered(data, (*plain)(m), client.Numbered("cores", &m.CoresN), client.Numbered("net", &m.NetN), client.Numbered("numa", &m.NumaN))`} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the record lacks %q:\n%s", want, src)
+		}
+	}
+
+	// with the keys beyond its fields kept too, one pair of methods reads and writes both
+	cfg.ExtraKeys = true
+	if svc, err = importer.FromSpec(cfg, spec, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	dir = generateInModule(t, svc, generator.Options{})
+	if err := os.WriteFile(filepath.Join(dir, "numbered_test.go"), []byte(numberedTest+numberedExtraTest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+	if src := read(t, dir, "guests_model_guest.go"); !strings.Contains(src, `client.MarshalExtra(plain(m), m.Extra, client.Numbered("cores", &m.CoresN), `) || !strings.Contains(src, `m.Extra, err = client.UnmarshalExtra(data, (*plain)(m), client.Numbered("cores", &m.CoresN), `) || strings.Contains(src, "MarshalNumbered") {
+		t.Errorf("a record with both:\n%s", src)
+	}
+
+	dir = generateInModule(t, svc, generator.Options{Grouped: true, ImportPath: "github.com/katbyte/pandorest/generator/testdata/mini"})
+	goTool(t, dir+"/...", "vet")
+	goTool(t, dir+"/...", "test")
+}
+
+// numberedTest is a test written into the generated package: a guest read with a gap in its cards' numbers and a plain numa beside
+// its numbered ones, and one sent with two cards.
+const numberedTest = `package mini
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func numberedServer(t *testing.T, sent *string) *Client {
+	t.Helper()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPut {
+			body, _ := io.ReadAll(r.Body)
+			*sent = string(body)
+			_, _ = w.Write([]byte("\"ok\""))
+
+			return
+		}
+		_, _ = w.Write([]byte("{\"name\": \"web\", \"numa\": true, \"numa0\": \"cpus=0\", \"net0\": \"virtio\", \"net2\": \"e1000\", \"cores1\": 4, \"other\": \"kept\"}"))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := New(srv.URL, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return c
+}
+
+func TestNumbered(t *testing.T) {
+	t.Parallel()
+
+	var sent string
+	c := numberedServer(t, &sent)
+	read, err := c.GetGuest(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest := read.Answer
+	if guest.Name != "web" || guest.Numa == nil || !*guest.Numa || len(guest.NetN) != 2 || guest.NetN[0] != "virtio" || guest.NetN[2] != "e1000" || guest.NumaN[0] != "cpus=0" || guest.CoresN[1] != 4 {
+		t.Fatalf("the guest = %+v", guest)
+	}
+
+	if _, err := c.SetGuest(t.Context(), Guest{Name: "new", NetN: map[int]string{0: "virtio", 1: "e1000"}}); err != nil {
+		t.Fatal(err)
+	}
+	if sent != "{\"name\":\"new\",\"net0\":\"virtio\",\"net1\":\"e1000\"}" {
+		t.Errorf("the server read %s", sent)
+	}
+}
+`
+
+// numberedExtraTest is added for a record that keeps its other keys too: the one key that is neither a field nor numbered is kept.
+const numberedExtraTest = `
+func TestNumberedBesideExtra(t *testing.T) {
+	t.Parallel()
+
+	var sent string
+	c := numberedServer(t, &sent)
+	read, err := c.GetGuest(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if guest := read.Answer; len(guest.Extra) != 1 || guest.Extra["other"] != "kept" || guest.NetN[2] != "e1000" {
+		t.Fatalf("the guest = %+v", guest)
+	}
+
+	if _, err := c.SetGuest(t.Context(), *read.Answer); err != nil {
+		t.Fatal(err)
+	}
+	if sent != "{\"cores1\":4,\"name\":\"web\",\"net0\":\"virtio\",\"net2\":\"e1000\",\"numa\":true,\"numa0\":\"cpus=0\",\"other\":\"kept\"}" {
+		t.Errorf("the server read %s", sent)
+	}
+}
+`
+
 // windowsTest is a test written into the generated package: nine rows behind servers that page as real ones do, each read a window at
 // a time through the generated method, which must give the rows asked for and the true total.
 const windowsTest = `package mini

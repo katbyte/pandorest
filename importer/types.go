@@ -137,6 +137,10 @@ func (im *importer) typeRef(s *openapi.Schema, owner, field string) definitions.
 		}
 		return definitions.TypeRef{Type: definitions.Double}
 	case openapi.TypeBoolean:
+		if im.cfg.Flags {
+			return definitions.TypeRef{Type: definitions.Flag}
+		}
+
 		return definitions.TypeRef{Type: definitions.Boolean}
 	case openapi.TypeArray:
 		if len(s.PrefixItems) > 0 && im.cfg.Tuples {
@@ -226,6 +230,8 @@ func ownName(t definitions.TypeRef) (string, bool) {
 		return "float64", true
 	case definitions.Boolean:
 		return "bool", true
+	case definitions.Flag:
+		return "client.Flag", true
 	default:
 		return "", false
 	}
@@ -353,13 +359,16 @@ func (im *importer) objectModel(name, schemaName string, s *openapi.Schema) defi
 			continue
 		}
 		seen[fname] = prop
+		// a run of numbered keys is a map by number: none of them need be there, so it is never required
+		numbered := ps.Numbered && strings.HasSuffix(prop, openapi.NumberedMark) && prop != openapi.NumberedMark
 		m.Fields = append(m.Fields, definitions.Field{
 			Name:        fname,
 			JSONName:    prop,
 			Description: cleanText(ps.Description),
 			Type:        im.typeRef(ps, name, fname),
-			Nullable:    ps.Nullable,
-			Required:    im.cfg.SendRequired && slices.Contains(s.Required, prop),
+			Nullable:    ps.Nullable && !numbered,
+			Required:    im.cfg.SendRequired && slices.Contains(s.Required, prop) && !numbered,
+			Numbered:    numbered,
 		})
 	}
 	if _, others := s.Additional(); others && im.cfg.ExtraKeys && len(m.Fields) > 0 {
