@@ -1,0 +1,36 @@
+---
+name: consumers
+on:
+  push:
+    branches: [ 'main' ]
+  pull_request:
+    types: ['opened', 'synchronize']
+    paths:
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'makefile'
+      - '.scripts/consumers.sh'
+      - '.github/workflows/pr-consumers.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  # every server built on pandorest is cloned and regenerated with the change and without it: one that worked and no longer does
+  # fails the job, and the summary lists whose files moved
+  consumers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the commit to compare with has to be there
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ./.go-version
+      # a pull request is held against the branch it targets, a push against the commit before it
+      - run: make consumers
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+          CONSUMERS_DIR: ${{ runner.temp }}/consumers

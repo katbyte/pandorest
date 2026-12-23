@@ -268,7 +268,7 @@ func (im *importer) operation(method, path string, op *openapi.Operation) defini
 		default:
 			continue
 		}
-		field := cmp.Or(prm.Field, fieldName(prm.Name))
+		field := cmp.Or(prm.Field, optionField(prm.Name))
 		if prev, ok := fields[field]; ok {
 			im.warn(fmt.Sprintf("%s %s: parameters %q and %q are both field %s; %q skipped", method, path, prev, prm.Name, field, prm.Name))
 			continue
@@ -296,7 +296,7 @@ func (im *importer) operation(method, path string, op *openapi.Operation) defini
 	// a form body's fields are options sent in the body, a list joined by commas
 	if form := im.formBody(op.RequestBody); form != nil {
 		for _, name := range openapi.SortedKeys(form.Properties) {
-			field := fieldName(name)
+			field := optionField(name)
 			if prev, ok := fields[field]; ok {
 				im.warn(fmt.Sprintf("%s %s: parameter %q and form field %q are both field %s; %q skipped", method, path, prev, name, field, name))
 				continue
@@ -325,7 +325,7 @@ func (im *importer) operation(method, path string, op *openapi.Operation) defini
 	}
 	if upload != nil {
 		for _, name := range openapi.SortedKeys(upload.Properties) {
-			field := fieldName(name)
+			field := optionField(name)
 			if prev, ok := fields[field]; ok {
 				im.warn(fmt.Sprintf("%s %s: parameter %q and upload part %q are both field %s; %q skipped", method, path, prev, name, field, name))
 				continue
