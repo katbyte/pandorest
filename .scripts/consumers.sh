@@ -98,7 +98,7 @@ for name in $names; do
 				result="BROKEN: $result, and its tests fail now: $(grep -m1 -e '--- FAIL' -e '^FAIL' -e 'vet:' "$work/$name/after-test.log" | cut -c1-160)"
 				broken=$((broken + 1))
 			else
-				result="$result; its tests fail with or without this change"
+				result="$result; its tests fail with or without this change: $(grep -m1 -e '--- FAIL' -e '^FAIL' -e 'vet:' "$work/$name/after-test.log" | cut -c1-160)"
 			fi
 		fi
 	fi
