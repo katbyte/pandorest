@@ -59,6 +59,9 @@ type schema struct {
 	AdditionalProperties json.RawMessage    `json:"additionalProperties"`
 	AllOf                []*schema          `json:"allOf"`
 	OneOf                []*schema          `json:"oneOf"`
+	// KindIn names the value that says which of OneOf's records is meant (a storage's type), and Kind describes it.
+	KindIn string  `json:"type-property"`
+	Kind   *schema `json:"type-property-schema"`
 }
 
 // flag is a yes or no, which Proxmox writes as 1 or 0, as "1", or as true or false.
@@ -265,6 +268,9 @@ func (l *loader) schema(s *schema) *openapi.Schema {
 	}
 
 	if len(s.OneOf) > 0 {
+		if kinds := l.everyKind(s); kinds != nil {
+			return l.schema(kinds)
+		}
 		l.open++
 
 		return &openapi.Schema{Description: out.Description}
@@ -291,6 +297,50 @@ func (l *loader) schema(s *schema) *openapi.Schema {
 	merge(out)
 
 	return out
+}
+
+// everyKind makes a choice of records, one for each kind of a thing (Proxmox VE's storage types), the one record that holds every
+// kind's values, so a call that takes such a choice can be made. A value is required only where every kind requires it, and the value
+// that names the kind is added beside them, never required, since a change to what exists need not say it. Nil for a choice of
+// anything but records.
+func (l *loader) everyKind(s *schema) *schema {
+	all := &schema{Type: openapi.TypeObject, Description: s.Description, Title: s.Title, Properties: map[string]*schema{}}
+	for _, kind := range s.OneOf {
+		if kind == nil || len(kind.Properties) == 0 || len(kind.OneOf) > 0 || len(kind.AllOf) > 0 {
+			return nil
+		}
+	}
+
+	for _, kind := range s.OneOf {
+		for _, name := range openapi.SortedKeys(kind.Properties) {
+			value := *kind.Properties[name]
+			if held := all.Properties[name]; held != nil {
+				if held.Type != value.Type {
+					l.notes = append(l.notes, fmt.Sprintf("%s is a %s in one kind of record and a %s in another; the first is kept", name, held.Type, value.Type))
+				}
+				held.Optional = held.Optional || value.Optional
+
+				continue
+			}
+			all.Properties[name] = &value
+		}
+	}
+	for name, value := range all.Properties {
+		if slices.ContainsFunc(s.OneOf, func(kind *schema) bool { return kind.Properties[name] == nil }) {
+			value.Optional = true
+		}
+	}
+
+	if s.KindIn != "" && all.Properties[s.KindIn] == nil {
+		kind := schema{Type: openapi.TypeString}
+		if s.Kind != nil {
+			kind = *s.Kind
+		}
+		kind.Optional = true
+		all.Properties[s.KindIn] = &kind
+	}
+
+	return all
 }
 
 // merge makes a record written as all of several records (Proxmox Backup Server's, of one record and the values of another taken in)

@@ -16,7 +16,7 @@ func (f *Flag) UnmarshalJSON(b []byte) error {
 		*f = true
 	case "false", "0":
 		*f = false
-	case "null":
+	case jsonNull:
 	default:
 		return fmt.Errorf("a yes or no is true, false, 1 or 0, and %s is none of them", b)
 	}

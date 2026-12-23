@@ -30,7 +30,7 @@ if err := notes.Save(cfg.Path(cfg.AnswersPath(cfg.Version))); err != nil {
 }
 ```
 
-The sweep notes every read it calls, whether or not the model reads the answer. A live suite with a connection of its own notes what it hears with `notes.Note("config/area_registry/list", answer)`, or `NoteFile` for an answer that is no JSON. `Save` merges into what the file already holds, and saves nothing after an answer it could not read or after `Fail`.
+The sweep notes every read it calls, whether or not the model reads the answer. An answer the server calls something other than JSON or text, such as a download, is noted as a file whatever is in it. A live suite with a connection of its own notes what it hears with `notes.Note("config/area_registry/list", answer)`, or `NoteFile` for an answer that is no JSON. `Save` merges into what the file already holds, and saves nothing after an answer it could not read or after `Fail`.
 
 ## What the import does
 
@@ -50,7 +50,22 @@ An answer is untyped when the document says nothing of what it holds: anything, 
 - A field seen only as null, or a list seen only empty, borrows the kind the field of that name has everywhere else it was seen (`picture` above).
 - A place seen as several kinds, or never as anything, stays `any`.
 - A JSON-RPC answer is named for its method (`ConfigAreaRegistryListResult`), unless the document names it. An OpenAPI one is named as any other.
-- An answer the document types is left as it says, whatever was seen.
+- An answer the document types is left as it says, whatever was seen, unless `LearnFields` is set.
+
+## Fields a document leaves out
+
+A document may describe a record and still leave out fields the server sends. With `LearnFields: true` beside `LearnAnswers`, each such record gains the fields that were seen, never required, in place of a workaround for each:
+
+```diff
+ type GetNodesAnswer struct {
+ 	// Number of available CPUs.
+ 	Maxcpu int `json:"maxcpu,omitempty"`
++
++	// Not in the document: a real server was seen to send it.
++	Maxdisk int `json:"maxdisk,omitempty"`
+```
+
+A field the document has is left as it says. A record that is a choice of others, or built from others, gains none. JSON-RPC records gain none either.
 
 ## Tests of your own
 

@@ -30,6 +30,13 @@ const description = `const apiSchema = [
         "target": {"oneOf": [{"type": "string"}, {"type": "object"}], "optional": 1}}},
         "returns": {"type": "string"}},
       "DELETE": {"description": "Clear the list.", "parameters": {"properties": {"node": {"type": "string"}}}, "returns": {"type": "null"}}}},
+    {"path": "/stores", "text": "stores", "info": {
+      "POST": {"description": "Make a store of some kind.", "parameters": {"type": "object", "allOf": [
+        {"type": "object", "properties": {"store": {"type": "string", "description": "Its name."}}},
+        {"type-property": "kind", "type-property-schema": {"type": "string", "description": "What kind it is.", "enum": ["dir", "nfs"]}, "oneOf": [
+          {"instance-type": "dir", "properties": {"path": {"type": "string"}, "shared": {"type": "boolean", "optional": 1}, "content": {"type": "string"}}},
+          {"instance-type": "nfs", "properties": {"server": {"type": "string"}, "shared": {"type": "boolean"}, "content": {"type": "string"}, "disk[n]": {"type": "string", "optional": 1}}}]}]},
+        "returns": {"type": "null"}}}},
     {"path": "/nodes/{node}/files", "text": "files", "info": {
       "GET": {"description": "List a backup's files.", "parameters": {"type": "object", "allOf": [
         {"type": "object", "additionalProperties": false, "properties": {"node": {"type": "string", "description": "The node."}, "ns": {"type": "string", "optional": 1}}},
@@ -101,6 +108,13 @@ func TestParse(t *testing.T) {
 	if len(note.Parameters) != 1 || len(body.Properties) != 3 || !slices.Equal(body.Required, []string{"notes"}) {
 		t.Errorf("PUT files takes %+v, body %+v", note.Parameters, body)
 	}
+	// a call that takes one record of several kinds takes one that holds every kind's values: required only where every kind requires
+	// it, with the value that names the kind beside them
+	store := spec.Operation("POST", "/api2/json/stores").RequestBody.Content["application/json"].Schema
+	if kind := store.Properties["kind"]; len(store.Properties) != 7 || !slices.Equal(store.Required, []string{"content", "store"}) || kind == nil || len(kind.Enum) != 2 || kind.Description != "What kind it is." || store.Properties["shared"].Type != "boolean" || !store.Properties["disk[n]"].Numbered {
+		t.Errorf("POST stores takes %+v, required %q", store.Properties, store.Required)
+	}
+
 	// a value named net[n] stands for the keys net0, net1 and so on, and is marked so
 	if !body.Properties["net[n]"].Numbered || body.Properties["notes"].Numbered {
 		t.Errorf("net[n] is numbered %t, notes %t", body.Properties["net[n]"].Numbered, body.Properties["notes"].Numbered)

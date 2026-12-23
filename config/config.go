@@ -375,6 +375,10 @@ type Service struct {
 	// stays anything.
 	LearnAnswers bool
 	AnswerRules  shapes.Rules
+	// LearnFields, with LearnAnswers, also gives a record the document does describe the fields a real server was seen to send that the
+	// document leaves out, each never required (Proxmox VE's node list leaves out disk and maxdisk). Without it those need a workaround
+	// each. An OpenAPI, Swagger or Proxmox document's records gain them; a JSON-RPC one's do not.
+	LearnFields bool
 	// Dates and Days say how the server writes a date-time and a date,
 	// which the document declares but never spells out. Set, every such
 	// field, option and path parameter is the package's Time or Day, a

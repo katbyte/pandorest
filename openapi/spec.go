@@ -257,6 +257,8 @@ const SchemaRefPrefix = "#/components/schemas/"
 // (seconds or milliseconds since 1970), which no document declares; FormatUnixFloat is the one for a number that is
 // seconds since 1970 with a fraction (1796786040.123456).
 const (
+	// FormatAsText is the format a workaround gives an integer or a number the server may write as text, "3" for 3.
+	FormatAsText      = "number-as-text"
 	FormatUnixSeconds = "unix-seconds"
 	FormatUnixMillis  = "unix-milliseconds"
 	FormatUnixFloat   = "unix-float-seconds"

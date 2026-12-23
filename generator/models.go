@@ -357,7 +357,7 @@ func (g *gen) constantsFile(grp *definitions.Group) string {
 // or false, an id or an enum, or a list or map of them.
 func plainValue(t definitions.TypeRef, constants map[string]*definitions.Constant) bool {
 	switch t.Type {
-	case definitions.String, definitions.Integer, definitions.Integer64, definitions.Float, definitions.Double, definitions.Boolean, definitions.Flag, definitions.ID:
+	case definitions.String, definitions.Integer, definitions.Integer64, definitions.Float, definitions.Double, definitions.TextInteger, definitions.TextNumber, definitions.Boolean, definitions.Flag, definitions.ID:
 		return true
 	case definitions.Reference:
 		return constants[t.ReferenceName] != nil
@@ -388,9 +388,9 @@ func (g *gen) memberName(member definitions.Member) (word, said string) {
 	switch t := member.Value; t.Type {
 	case definitions.String:
 		return "String", "text"
-	case definitions.Integer, definitions.Integer64:
+	case definitions.Integer, definitions.Integer64, definitions.TextInteger:
 		return "Integer", "a whole number"
-	case definitions.Float, definitions.Double:
+	case definitions.Float, definitions.Double, definitions.TextNumber:
 		return "Number", "a number"
 	case definitions.Boolean, definitions.Flag:
 		return "Boolean", "true or false"

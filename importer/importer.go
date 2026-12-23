@@ -45,6 +45,9 @@ func Import(cfg config.Service, all []workarounds.Workaround, log func(string)) 
 	// after the workarounds, since one may say an answer is JSON without saying what it holds
 	if cfg.Document != config.JSONRPCDocument {
 		learnAnswers(spec, answers)
+		if cfg.LearnFields {
+			learnFields(spec, answers)
+		}
 	}
 
 	return FromSpec(cfg, spec, applied, log)

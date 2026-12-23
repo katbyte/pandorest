@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -223,5 +224,52 @@ func TestLearnAnswersOfARecordThatHoldsItself(t *testing.T) {
 	cfg = config.Service{Name: "folders", Package: "folders", Naming: config.OperationIDNaming, Document: config.JSONRPCDocument, MethodSeparator: "/", AnswerRules: shapes.Rules{Records: map[string][]string{"Folder": {"folder/list []", "folder/list [].children[]"}}}}
 	if _, _, err := learned(t, cfg, methods, seen(t, map[string]string{"folder/list": answer}), true); err == nil || !strings.Contains(err.Error(), "the record Folder holds itself") {
 		t.Errorf("a list of methods with a record that holds itself = %v", err)
+	}
+}
+
+// With LearnFields a record the document describes gains the fields a real server was seen to send that it leaves out, in a named record
+// and in one written in place, at any depth, each never required. A key that differs from a field only in case, or that is one of a
+// numbered field's, is that field's and adds nothing. Without the setting the records are as the document says.
+func TestLearnFields(t *testing.T) {
+	t.Parallel()
+
+	const document = `{"openapi": "3.0.1", "info": {"title": "Nodes", "version": "1"}, "paths": {
+  "/nodes": {"get": {"tags": ["Nodes"], "operationId": "ListNodes", "responses": {"200": {"description": "", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Node"}}}}}}}},
+  "/status": {"get": {"tags": ["Nodes"], "operationId": "GetStatus", "responses": {"200": {"description": "", "content": {"application/json": {"schema": {"type": "object", "required": ["Uptime"], "properties": {
+    "Uptime": {"type": "integer"}, "memory": {"type": "object", "properties": {"total": {"type": "integer"}}}, "net[n]": {"type": "string", "x-numbered": true}}}}}}}}}},
+  "components": {"schemas": {"Node": {"type": "object", "required": ["node"], "properties": {"node": {"type": "string"}, "status": {"type": "string"}}}}}}`
+	answers := seen(t, map[string]string{
+		"GET /nodes":  `[{"node": "a", "status": "online", "disk": 5, "maxdisk": 10.5, "type": "node"}]`,
+		"GET /status": `{"uptime": 5, "memory": {"total": 1, "free": 2}, "kversion": "6", "swap": {"total": 1}, "net0": "virtio"}`,
+	})
+	cfg := config.Service{Name: "nodes", Package: "nodes", Naming: config.OperationIDNaming}
+
+	_, models, err := learned(t, cfg, document, answers, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models["Node"]) != 2 || len(models["GetStatusAnswer"]) != 3 {
+		t.Errorf("without LearnFields the records are %v", models)
+	}
+
+	cfg.LearnFields = true
+	_, models, err = learned(t, cfg, document, answers, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for record, want := range map[string]map[string]string{
+		"Node":                  {"node": "String", "status": "String", "disk": "Integer", "maxdisk": "Double", "type": "String"},
+		"GetStatusAnswer":       {"Uptime": "Integer", "memory": "Reference(GetStatusAnswerMemory)", "net[n]": "String", "kversion": "String", "swap": "Reference(GetStatusAnswerSwap)"},
+		"GetStatusAnswerMemory": {"total": "Integer", "free": "Integer"},
+		"GetStatusAnswerSwap":   {"total": "Integer"},
+	} {
+		if !maps.Equal(models[record], want) {
+			t.Errorf("%s is %v, want %v (the records are %v)", record, models[record], want, models)
+		}
+	}
+
+	// LearnFields alone, with nothing learned, changes nothing
+	if _, models, err = learned(t, cfg, document, answers, false); err != nil || len(models["Node"]) != 2 {
+		t.Errorf("without LearnAnswers the records are %v, %v", models, err)
 	}
 }

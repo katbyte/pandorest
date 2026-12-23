@@ -1129,7 +1129,7 @@ func TestWindows(t *testing.T) {
 		"lists_method_listruns.go":       {"if !known {", "total, known = int(page.Answer.TotalCount), int(page.Answer.TotalCount) >= len(page.Answer.WorkflowRuns)"},
 		"lists_method_getitems.go":       {"client.WindowByIndex(offset, limit, func(start, size int) (client.Page[Row], error) {", "option.StartIndex = &start\n\t\toption.Count = &size\n", "Known: page.Answer.TotalRecordCount >= len(page.Answer.Items)}"},
 		"lists_method_getpopular.go":     {"client.WindowByNumber(offset, limit, 1, 0, func(number, _ int) (client.Page[Row], error) {"},
-		"lists_method_listwide.go":       {"int(page.Answer.TotalCount) > 0 && start >= int(page.Answer.TotalCount) {", "Total: int(page.Answer.TotalCount), Known: int(page.Answer.TotalCount) >= len(page.Answer.Data)}"},
+		"lists_method_listwide.go":       {"if len(page.Answer.Data) < size || int(page.Answer.TotalCount) > 0 && start >= int(page.Answer.TotalCount) || int(page.Answer.TotalCount) <= 0 && len(page.Answer.Data) < limit {", "Total: int(page.Answer.TotalCount), Known: int(page.Answer.TotalCount) >= len(page.Answer.Data)}"},
 		"lists_method_listwidepages.go":  {"int(page.Answer.Total) > 0 && number*limit >= int(page.Answer.Total) {"},
 		"lists_method_listwidefixed.go":  {"int(page.Answer.Total) > 0 && len(result.Items) >= int(page.Answer.Total) {"},
 		"lists_method_getitems_test.go":  {`c.GetItemsWindow(t.Context(), 0, 1, GetItemsOptions{})`, `!slices.Equal(*starts, []string{"0"})`},
@@ -1538,6 +1538,109 @@ func TestNumberedBesideExtra(t *testing.T) {
 	}
 	if sent != "{\"cores1\":4,\"name\":\"web\",\"net0\":\"virtio\",\"net2\":\"e1000\",\"numa\":true,\"numa0\":\"cpus=0\",\"other\":\"kept\"}" {
 		t.Errorf("the server read %s", sent)
+	}
+}
+`
+
+// A number the document marks as one the server may write as text is a client.Integer or a client.Decimal, which read "3" as well as
+// 3: by value, in a list, and by pointer where its null is kept. The generated tests answer each as text, and a test written into the
+// package reads a job of both spellings and sends one back as numbers.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestNumbersAsText(t *testing.T) {
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {
+    "/jobs": {"get": {"operationId": "ListJobs", "tags": ["Jobs"], "parameters": [{"name": "limit", "in": "query", "schema": {"type": "integer", "format": "number-as-text"}}],
+      "responses": {"200": {"content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Job"}}}}}}},
+      "post": {"operationId": "CreateJob", "tags": ["Jobs"], "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Job"}}}}, "responses": {"200": {"content": {"application/json": {"schema": {"type": "integer", "format": "number-as-text"}}}}}}}},
+  "components": {"schemas": {
+    "Job": {"type": "object", "properties": {"name": {"type": "string"}, "keep-last": {"type": "integer", "format": "number-as-text"}, "load": {"type": "number", "format": "number-as-text"},
+      "sizes": {"type": "array", "items": {"type": "integer", "format": "number-as-text"}}, "plain": {"type": "integer"}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey"}
+	svc, err := importer.FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := generateInModule(t, svc, generator.Options{})
+	if err := os.WriteFile(filepath.Join(dir, "numbers_test.go"), []byte(numbersTest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	for file, wants := range map[string][]string{
+		"jobs_model_job.go":             {"KeepLast client.Integer   `json:\"keep-last,omitempty\"`", "Load     client.Decimal   `json:\"load,omitempty\"`", "Sizes    []client.Integer `json:\"sizes,omitzero\"`", "Plain    int              `json:\"plain,omitempty\"`"},
+		"jobs_method_listjobs.go":       {"Limit *int"},
+		"jobs_method_createjob.go":      {"Answer       *client.Integer"},
+		"jobs_method_createjob_test.go": {`newOperationServer(t, 200, "application/json", "\"7\"")`},
+	} {
+		src := read(t, dir, file)
+		for _, want := range wants {
+			if !strings.Contains(src, want) {
+				t.Errorf("%s lacks %q:\n%s", file, want, src)
+			}
+		}
+	}
+
+	dir = generateInModule(t, svc, generator.Options{Grouped: true, ImportPath: "github.com/katbyte/pandorest/generator/testdata/mini"})
+	goTool(t, dir+"/...", "vet")
+	goTool(t, dir+"/...", "test")
+}
+
+// numbersTest is a test written into the generated package: jobs answered with their numbers as text and as numbers, and one sent,
+// which goes as numbers.
+const numbersTest = `package mini
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/katbyte/pandorest/client"
+)
+
+func TestNumbers(t *testing.T) {
+	t.Parallel()
+
+	var sent string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			body, _ := io.ReadAll(r.Body)
+			sent = string(body)
+			_, _ = w.Write([]byte("\"12\""))
+
+			return
+		}
+		_, _ = w.Write([]byte("[{\"name\": \"nightly\", \"keep-last\": \"3\", \"load\": \"0.41\", \"sizes\": [\"1\", 2], \"plain\": 5}, {\"name\": \"weekly\", \"keep-last\": 7, \"load\": 2}]"))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := New(srv.URL, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listed, err := c.ListJobs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs := listed.Answer
+	if len(jobs) != 2 || jobs[0].KeepLast != 3 || jobs[0].Load != 0.41 || len(jobs[0].Sizes) != 2 || jobs[0].Sizes[0] != 1 || jobs[0].Sizes[1] != 2 || jobs[0].Plain != 5 || jobs[1].KeepLast != 7 || jobs[1].Load != 2 {
+		t.Fatalf("the jobs = %+v", jobs)
+	}
+	if days := int(jobs[0].KeepLast) + jobs[0].Plain; days != 8 {
+		t.Errorf("a number read from text as an int = %d", days)
+	}
+
+	made, err := c.CreateJob(t.Context(), Job{Name: "new", KeepLast: 4, Load: 1.5, Sizes: []client.Integer{9}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if made.Answer == nil || *made.Answer != 12 || sent != "{\"keep-last\":4,\"load\":1.5,\"name\":\"new\",\"sizes\":[9]}" {
+		t.Errorf("made = %+v; the server read %s", made, sent)
 	}
 }
 `
@@ -3255,7 +3358,7 @@ func TestGenerateServiceOptions(t *testing.T) {
 			"func (c Client) GetSeriesBySeriesIdHistoryComplete(ctx context.Context, seriesId int, options ...GetSeriesBySeriesIdHistoryOptions) (result GetSeriesBySeriesIdHistoryCompleteResult, err error) {",
 			"// GetSeriesBySeriesIdHistoryComplete calls GetSeriesBySeriesIdHistory page by page, from the\n// page options.Page names (the first when unset), until every result is loaded.\n// options.PageSize is the page size, client.DefaultPageSize when unset.",
 			"\tnumber := 1\n\tif option.Page != nil && *option.Page > 0 {\n\t\tnumber = *option.Page\n\t}\n\toption.Page = &number\n",
-			"if len(page.Answer.Records) < limit || page.Answer.TotalRecords > 0 && number*limit >= page.Answer.TotalRecords {",
+			"if number != 1 || page.Answer.TotalRecords <= len(page.Answer.Records) {", "limit = len(page.Answer.Records)", "if page.Answer.TotalRecords > 0 && number*limit >= page.Answer.TotalRecords {",
 			"\t\tnumber++\n",
 		},
 		"history_method_getseriesbyseriesidhistory_test.go": {

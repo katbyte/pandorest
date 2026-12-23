@@ -361,18 +361,22 @@ type ObjectType string
 const (
 	Boolean ObjectType = "Boolean"
 	// Flag is a yes or no from a server that may write one as 1 or 0, held as the base client's Flag, which reads both.
-	Flag       ObjectType = "Flag"
-	Integer    ObjectType = "Integer"
-	Integer64  ObjectType = "Integer64"
-	Float      ObjectType = "Float"
-	Double     ObjectType = "Double"
-	String     ObjectType = "String"
-	List       ObjectType = "List"
-	Dictionary ObjectType = "Dictionary"
-	Reference  ObjectType = "Reference"
-	RawObject  ObjectType = "RawObject"
-	Any        ObjectType = "Any"
-	RawFile    ObjectType = "RawFile"
+	Flag ObjectType = "Flag"
+	// TextInteger and TextNumber are a whole number and a number from a server that may write one as text, held as the base client's
+	// Integer and Decimal, which read both.
+	TextInteger ObjectType = "TextInteger"
+	TextNumber  ObjectType = "TextNumber"
+	Integer     ObjectType = "Integer"
+	Integer64   ObjectType = "Integer64"
+	Float       ObjectType = "Float"
+	Double      ObjectType = "Double"
+	String      ObjectType = "String"
+	List        ObjectType = "List"
+	Dictionary  ObjectType = "Dictionary"
+	Reference   ObjectType = "Reference"
+	RawObject   ObjectType = "RawObject"
+	Any         ObjectType = "Any"
+	RawFile     ObjectType = "RawFile"
 	// FilePart is a file sent as a part of a multipart body: an option held as the base client's File.
 	FilePart ObjectType = "FilePart"
 	// DateTime and Date are strings the document declares as a date and
@@ -441,7 +445,7 @@ func (t TypeRef) Equal(o TypeRef) bool { return t.String() == o.String() }
 // Numeric reports whether the type is a number: an integer or a float of
 // either size.
 func (t TypeRef) Numeric() bool {
-	return t.Type == Integer || t.Type == Integer64 || t.Type == Float || t.Type == Double
+	return t.Type == Integer || t.Type == Integer64 || t.Type == Float || t.Type == Double || t.Type == TextInteger || t.Type == TextNumber
 }
 
 // Operations returns every operation of the service.

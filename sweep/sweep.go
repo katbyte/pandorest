@@ -631,7 +631,7 @@ func (s Sweep) callOperation(op *definitions.Operation, args []reflect.Value, co
 		a.undecoded = a.refusal == "" && c.raw != nil
 		if a.undecoded {
 			a.misfits = misfitsIn(c.raw, results[0].FieldByName("Answer"))
-			s.note(op, c.raw)
+			s.note(op, "", c.raw)
 		}
 
 		return a, err
@@ -639,7 +639,7 @@ func (s Sweep) callOperation(op *definitions.Operation, args []reflect.Value, co
 	if op.Response == nil || c.raw == nil {
 		return a, nil
 	}
-	s.note(op, c.raw)
+	s.note(op, "", c.raw)
 
 	return judgeJSON(c.raw, results[0].FieldByName("Answer"), cov), nil
 }
@@ -957,7 +957,7 @@ func (s Sweep) call(ctx context.Context, hangUp context.CancelFunc, op *definiti
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, maxJSON))
 			body = s.inside(body)
 			a.misfits = misfitsIn(body, results[0].FieldByName("Answer"))
-			s.note(op, body)
+			s.note(op, resp.Header.Get("Content-Type"), body)
 		}
 
 		return a, err
@@ -989,7 +989,7 @@ func (s Sweep) call(ctx context.Context, hangUp context.CancelFunc, op *definiti
 		return a, nil
 	}
 	body = s.inside(body)
-	s.note(op, body)
+	s.note(op, resp.Header.Get("Content-Type"), body)
 
 	return judgeJSON(body, results[0].FieldByName("Answer"), cov), nil
 }
@@ -1017,14 +1017,20 @@ func (s Sweep) inside(body []byte) []byte {
 	return body
 }
 
-// note notes the shape of an answer as it came, for a sweep given Notes. A query asked for one record or a count is not noted: its method
-// answers a list when asked plainly, and the two would merge into neither.
-func (s Sweep) note(op *definitions.Operation, answer []byte) {
+// note notes the shape of an answer as it came, for a sweep given Notes; sent is the kind of content the server called it, "" where it
+// did not say. A query asked for one record or a count is not noted: its method answers a list when asked plainly, and the two would
+// merge into neither.
+func (s Sweep) note(op *definitions.Operation, sent string, answer []byte) {
 	switch {
 	case s.Notes == nil || op.Call != nil && op.Call.Form != "":
 		return
 	case op.Response != nil && op.Response.ContentType != "" && !openapi.JSONMedia(op.Response.ContentType):
 		// text the document says is text, a path or "pong", which has no shape to note
+		s.Notes.NoteFile(answerPlace(op))
+
+		return
+	case isFile(sent):
+		// a download the document did not say was one: what is in the file is no shape of the server's, even where it reads as JSON
 		s.Notes.NoteFile(answerPlace(op))
 
 		return
@@ -1040,6 +1046,14 @@ func answerPlace(op *definitions.Operation) string {
 	}
 
 	return op.Method + " " + op.Path
+}
+
+// isFile reports whether a server called what it sent something other than JSON or text. Text is not counted, since some servers send
+// their JSON as text.
+func isFile(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+
+	return err == nil && !openapi.JSONMedia(mediaType) && !strings.HasPrefix(mediaType, "text/")
 }
 
 func isEventStream(contentType string) bool {

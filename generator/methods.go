@@ -1258,7 +1258,7 @@ func writePageSetup(b *strings.Builder, p *definitions.Pageable, ov, in string) 
 		fmt.Fprintf(b, "%[3]slimit := client.DefaultPageSize\n%[3]sif %[2]s.%[1]s != nil && *%[2]s.%[1]s > 0 {\n%[3]s\tlimit = *%[2]s.%[1]s\n%[3]s}\n", p.LimitOption, ov, in)
 		fmt.Fprintf(b, "%s%s.%s = &limit\n", in, ov, p.LimitOption)
 	}
-	if p.TotalHeader != "" && p.LimitOption != "" {
+	if p.LimitOption != "" && (p.TotalHeader != "" || !p.ByPage) {
 		// how many the server really answers a page, learnt from the first
 		fmt.Fprintf(b, "%ssize := 0\n", in)
 	}
@@ -1272,7 +1272,8 @@ func writePageSetup(b *strings.Builder, p *definitions.Pageable, ov, in string) 
 
 // writePageEnd writes how a walk ends after a page, and moves to the next:
 // a short page is the last, and so is reaching the total when the server
-// reports one. loaded is the expression for how many results the walk has
+// reports one. A server may answer fewer a page than asked for without saying so (UniFi never more than 200), so a first page short
+// of both the limit and the total is not the last. loaded is the expression for how many results the walk has
 // handed out, which the walk by page number without a page size compares; ret is the return statement that ends the walk, and total
 // the answer's own total as an int.
 func writePageEnd(b *strings.Builder, p *definitions.Pageable, ov, in, loaded, ret, total string) {
@@ -1290,16 +1291,19 @@ func writePageEnd(b *strings.Builder, p *definitions.Pageable, ov, in, loaded, r
 		fmt.Fprintf(b, "%[3]sif len(page.Answer.%[1]s) < limit || %[2]s > 0 && %[4]s >= %[2]s {\n%[3]s\t%[5]s\n%[3]s}\n", p.ItemsField, total, in, loaded, ret)
 		fmt.Fprintf(b, "%snumber++\n", in)
 	case p.ByPage:
-		fmt.Fprintf(b, "%s// a short page is the last; so is the page that reaches the total, when\n", in)
-		fmt.Fprintf(b, "%s// the server reports one\n", in)
-		fmt.Fprintf(b, "%[3]sif len(page.Answer.%[1]s) < limit || %[2]s > 0 && %[4]s*limit >= %[2]s {\n%[3]s\t%[5]s\n%[3]s}\n", p.ItemsField, total, in, pagesLoaded(p), ret)
+		fmt.Fprintf(b, "%s// a short page is the last, unless it is the list's first and short of the total: the server then answers fewer a page\n", in)
+		fmt.Fprintf(b, "%s// than asked for, and the rest are asked for by that length\n", in)
+		fmt.Fprintf(b, "%[3]sif len(page.Answer.%[1]s) < limit {\n%[3]s\tif number != %[4]d || %[2]s <= len(page.Answer.%[1]s) {\n%[3]s\t\t%[5]s\n%[3]s\t}\n%[3]s\tlimit = len(page.Answer.%[1]s)\n%[3]s}\n", p.ItemsField, total, in, p.First(), ret)
+		fmt.Fprintf(b, "%s// so is the page that reaches the total, when the server reports one\n", in)
+		fmt.Fprintf(b, "%[2]sif %[1]s > 0 && %[3]s*limit >= %[1]s {\n%[2]s\t%[4]s\n%[2]s}\n", total, in, pagesLoaded(p), ret)
 		// options holds a pointer to number, so the next call asks for the next page
 		fmt.Fprintf(b, "%snumber++\n", in)
 	default:
 		fmt.Fprintf(b, "%[4]sstart += len(page.Answer.%[1]s)\n%[4]s%[2]s.%[3]s = &start\n", p.ItemsField, ov, p.StartIndexOption, in)
-		fmt.Fprintf(b, "%s// a short page is the last; so is reaching the total, when the server\n", in)
-		fmt.Fprintf(b, "%s// reports one (a list may report 0 whatever it holds)\n", in)
-		fmt.Fprintf(b, "%[3]sif len(page.Answer.%[1]s) < limit || %[2]s > 0 && start >= %[2]s {\n%[3]s\t%[4]s\n%[3]s}\n", p.ItemsField, total, in, ret)
+		fmt.Fprintf(b, "%s// the first page says how long a page is, which may be fewer than asked for: a shorter one is the last, and so is\n", in)
+		fmt.Fprintf(b, "%s// reaching the total. With no total (a list may report 0 whatever it holds) a page short of the limit is the last.\n", in)
+		fmt.Fprintf(b, "%[2]sif size == 0 {\n%[2]s\tsize = len(page.Answer.%[1]s)\n%[2]s}\n", p.ItemsField, in)
+		fmt.Fprintf(b, "%[3]sif len(page.Answer.%[1]s) < size || %[2]s > 0 && start >= %[2]s || %[2]s <= 0 && len(page.Answer.%[1]s) < limit {\n%[3]s\t%[4]s\n%[3]s}\n", p.ItemsField, total, in, ret)
 	}
 }
 

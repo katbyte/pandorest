@@ -672,3 +672,45 @@ func TestPropertiesInAnswers(t *testing.T) {
 		t.Errorf("AddAnswers left GET /Ping answering %+v", spec.Operation("GET", "/Ping").Responses["200"].Content)
 	}
 }
+
+// A number the server writes as text is marked so, named by its record or its place in an answer, and by the start of its name for
+// several of one record; what is no number, is marked already or is not there fails.
+func TestNumbersAsText(t *testing.T) {
+	t.Parallel()
+
+	spec, err := openapi.Parse([]byte(`{"openapi": "3.0.1", "info": {"title": "Jobs", "version": "1"}, "paths": {
+  "/jobs": {"get": {"operationId": "GetJobs", "responses": {"200": {"content": {"application/json": {"schema": {"type": "array", "items": {"type": "object", "properties": {
+    "id": {"type": "string"}, "load": {"type": "number"}, "keeps": {"type": "object", "properties": {"keep-last": {"type": "integer"}, "keep-daily": {"type": "integer", "format": "int64"}, "keep-all": {"type": "boolean"}}}}}}}}}}}}},
+  "components": {"schemas": {"Node": {"type": "object", "properties": {"votes": {"type": "integer"}, "name": {"type": "string"}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fix := workarounds.NumbersAsText(about("numbers-as-text", "the server writes these numbers as text"), "Node.votes", "GET /jobs [].load", "GET /jobs [].keeps.keep-*")
+	if err := fix.Apply(spec); err != nil {
+		t.Fatal(err)
+	}
+	job := spec.Operation("GET", "/jobs").Responses["200"].Content["application/json"].Schema.Items
+	keeps := job.Properties["keeps"].Properties
+	if spec.Components.Schemas["Node"].Properties["votes"].Format != openapi.FormatAsText || job.Properties["load"].Format != openapi.FormatAsText || keeps["keep-last"].Format != openapi.FormatAsText || keeps["keep-daily"].Format != openapi.FormatAsText || keeps["keep-all"].Format != "" {
+		t.Errorf("marked votes %q, load %q, keeps %+v", spec.Components.Schemas["Node"].Properties["votes"].Format, job.Properties["load"].Format, keeps)
+	}
+
+	for field, want := range map[string]string{
+		"Node.votes":                "Node.votes is read from text now",
+		"Node.name":                 "Node.name is not a number",
+		"Node.gone":                 "schema Node has no property gone",
+		"Node.v*":                   "Node.v* picks no number that is not read from text now",
+		"Gone.v*":                   "no schema Gone",
+		"GET /jobs [].keeps.other*": "GET /jobs [].keeps.other* picks no number that is not read from text now",
+		"GET /jobs [].gone.keep-*":  "GET /jobs [].gone: the answer has nothing at gone",
+		"votes*":                    `"votes" is not <schema>.<property> or a place in an answer`,
+	} {
+		if err := workarounds.AddNumbersAsText(spec, field); err == nil || err.Error() != want {
+			t.Errorf("%s = %v, want %q", field, err, want)
+		}
+	}
+	if err := workarounds.NumbersAsText(about("none", "nothing")).Apply(spec); err == nil || err.Error() != "it names no fields" {
+		t.Errorf("no fields = %v", err)
+	}
+}

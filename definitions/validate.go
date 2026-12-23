@@ -49,7 +49,7 @@ func Validate(svc *Service) error {
 				return
 			}
 			check(where, *t.NestedItem)
-		case Boolean, Flag, Integer, Integer64, Float, Double, String, RawObject, Any, RawFile, FilePart, DateTime, Date, UnixSeconds, UnixMillis, UnixFloat:
+		case Boolean, Flag, Integer, Integer64, Float, Double, TextInteger, TextNumber, String, RawObject, Any, RawFile, FilePart, DateTime, Date, UnixSeconds, UnixMillis, UnixFloat:
 		case ID:
 			if svc.IDBase(t.ReferenceName) == "" {
 				problems = append(problems, fmt.Sprintf("%s: id of a kind the service does not declare %q", where, t.ReferenceName))

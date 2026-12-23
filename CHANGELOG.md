@@ -4,7 +4,12 @@
 - **A record made of others with `allOf` holds every part's fields,** where it was empty.
 - **A record that names its members by a field's value is a choice of them,** as UniFi writes one. `TypedUnions` turns it on.
 - **Fixed: a Proxmox Backup Server call lost the values it takes** where they were written as several records together.
+- **Fixed: a list stopped early on a server that caps its page,** as UniFi does at 200. It now walks to the total.
+- **Fixed: five Proxmox VE calls took nothing,** such as making a storage. Each now takes one record with every kind's fields.
+- **Fixed: a download was learned as an answer's shape** when the file read as JSON. It is now noted as a file.
 - **A yes or no can be 1 or 0,** as Proxmox VE reads and writes one. `Flags` turns it on.
+- **A number written as text is read.** A `NumbersAsText` workaround names each, held as `client.Integer` or `client.Decimal`.
+- **A record can learn fields its document leaves out,** from what a real server sent. `LearnFields` turns it on.
 - **Numbered keys are one field.** Proxmox VE's `net[n]` is a map by number, read from and written as `net0`, `net1`.
 
 ## v0.18.0 (2026-12-21)

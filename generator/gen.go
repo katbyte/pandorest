@@ -290,6 +290,10 @@ func (g *gen) goType(t definitions.TypeRef) string {
 		return "bool"
 	case definitions.Flag:
 		return "client.Flag"
+	case definitions.TextInteger:
+		return "client.Integer"
+	case definitions.TextNumber:
+		return "client.Decimal"
 	case definitions.Integer:
 		return "int"
 	case definitions.Integer64:
@@ -448,7 +452,7 @@ func (g *gen) fieldTag(m *definitions.Model, f *definitions.Field) string {
 	switch f.Type.Type {
 	case definitions.List, definitions.Dictionary, definitions.DateTime, definitions.Date, definitions.UnixSeconds, definitions.UnixMillis, definitions.UnixFloat, definitions.Named:
 		return f.JSONName + ",omitzero"
-	case definitions.String, definitions.Integer, definitions.Integer64, definitions.Float, definitions.Double:
+	case definitions.String, definitions.Integer, definitions.Integer64, definitions.Float, definitions.Double, definitions.TextInteger, definitions.TextNumber:
 		// a number or string whose null is kept is a pointer, and its nil is left out
 		if m.WrittenWhole && !f.KeepsNull {
 			return f.JSONName

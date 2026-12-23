@@ -401,6 +401,11 @@ func (im *importer) optionType(s *openapi.Schema) definitions.TypeRef {
 
 		return definitions.TypeRef{Type: definitions.Boolean}
 	case openapi.TypeInteger:
+		// an option is sent and never read, so one marked as written as text is a plain number
+		if s.Format == openapi.FormatAsText {
+			return definitions.TypeRef{Type: definitions.Integer}
+		}
+
 		return integerType(s)
 	case openapi.TypeNumber:
 		return definitions.TypeRef{Type: definitions.Double}

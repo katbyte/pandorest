@@ -130,6 +130,8 @@ func (im *importer) typeRef(s *openapi.Schema, owner, field string) definitions.
 		return integerType(s)
 	case openapi.TypeNumber:
 		switch s.Format {
+		case openapi.FormatAsText:
+			return definitions.TypeRef{Type: definitions.TextNumber}
 		case openapi.FormatUnixFloat:
 			return definitions.TypeRef{Type: definitions.UnixFloat}
 		case "float":
@@ -232,6 +234,10 @@ func ownName(t definitions.TypeRef) (string, bool) {
 		return "bool", true
 	case definitions.Flag:
 		return "client.Flag", true
+	case definitions.TextInteger:
+		return "client.Integer", true
+	case definitions.TextNumber:
+		return "client.Decimal", true
 	default:
 		return "", false
 	}
@@ -558,6 +564,8 @@ func (im *importer) memberRefs(s *openapi.Schema) bool {
 // int64 or an int otherwise.
 func integerType(s *openapi.Schema) definitions.TypeRef {
 	switch s.Format {
+	case openapi.FormatAsText:
+		return definitions.TypeRef{Type: definitions.TextInteger}
 	case openapi.FormatUnixSeconds:
 		return definitions.TypeRef{Type: definitions.UnixSeconds}
 	case openapi.FormatUnixMillis:

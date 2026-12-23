@@ -824,6 +824,10 @@ func (g *gen) sampleJSON(t definitions.TypeRef) string {
 	case definitions.Flag:
 		// as the servers that need one write it
 		return "1"
+	case definitions.TextInteger:
+		return `"7"`
+	case definitions.TextNumber:
+		return `"1.5"`
 	case definitions.Reference:
 		if c := g.constants[t.ReferenceName]; c != nil && len(c.Values) > 0 {
 			b, _ := json.Marshal(c.Values[0].Value)
@@ -1022,6 +1026,8 @@ func (g *gen) completeTest(o *definitions.Operation, call testCallInfo) string {
 		fmt.Fprintf(&b, "\t\t{\"capped page\", 3, 9, %s, 3, []string{%s}},\n", options(2), starts[1])
 		fmt.Fprintf(&b, "\t\t{\"capped page, no total\", 0, 2, %s, 2, []string{%s}},\n", options(2), starts[1])
 	default:
+		// a server that answers fewer a page than asked for is walked to its total; with no total, a short page is the last
+		fmt.Fprintf(&b, "\t\t{\"capped page\", 3, 9, %s, 3, []string{%s}},\n", options(2), starts[1])
 		fmt.Fprintf(&b, "\t\t{\"short page\", 0, 9, %s, 1, []string{%s}},\n", options(2), starts[2])
 	}
 	server := "pagedServer"
@@ -1137,7 +1143,7 @@ func (g *gen) zeroJSON(m *definitions.Model, f *definitions.Field) (string, bool
 	switch f.Type.Type {
 	case definitions.Boolean, definitions.Flag:
 		return "false", true
-	case definitions.Integer, definitions.Integer64, definitions.Float, definitions.Double:
+	case definitions.Integer, definitions.Integer64, definitions.Float, definitions.Double, definitions.TextInteger, definitions.TextNumber:
 		return "0", true
 	case definitions.String:
 		return `""`, true
