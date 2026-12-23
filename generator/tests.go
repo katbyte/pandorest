@@ -1125,6 +1125,12 @@ func (g *gen) emptyBodyJSON(o *definitions.Operation) (string, bool) {
 	var parts []string
 	for i := range m.Fields {
 		f := &m.Fields[i]
+		if f.SendsEmpty {
+			// a list the server must be sent goes out as an empty one
+			parts = append(parts, strconv.Quote(f.JSONName)+":[]")
+
+			continue
+		}
 		if !f.Required {
 			continue
 		}

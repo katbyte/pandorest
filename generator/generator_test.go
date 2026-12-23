@@ -3532,3 +3532,106 @@ func TestLearnedRecordSaysSo(t *testing.T) {
 		t.Error("no file says ThingGetResult was learned")
 	}
 }
+
+// emptyListsSpec has a record a request sends with lists the document requires, one of them of records and one that may be null, a
+// list it does not require, a record that also keeps other keys, and a record only ever answered.
+const emptyListsSpec = `{"openapi": "3.0.1", "info": {"title": "Zones", "version": "1"}, "paths": {
+  "/zones": {
+    "get": {"operationId": "ListZones", "tags": ["Zones"], "responses": {"200": {"content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Zone"}}}}}}},
+    "post": {"operationId": "CreateZone", "tags": ["Zones"], "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/NewZone"}}}},
+      "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Zone"}}}}}}},
+  "/policies": {"post": {"operationId": "CreatePolicy", "tags": ["Zones"], "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Policy"}}}}, "responses": {"204": {"description": "ok"}}}}},
+  "components": {"schemas": {
+    "NewZone": {"type": "object", "required": ["name", "networkIds", "hosts", "aliases"], "properties": {"name": {"type": "string"}, "networkIds": {"type": "array", "items": {"type": "string"}},
+      "hosts": {"type": "array", "items": {"$ref": "#/components/schemas/Host"}}, "aliases": {"type": "array", "nullable": true, "items": {"type": "string"}}, "notes": {"type": "array", "items": {"type": "string"}}}},
+    "Host": {"type": "object", "properties": {"address": {"type": "string"}}},
+    "Policy": {"type": "object", "additionalProperties": true, "required": ["ports"], "properties": {"name": {"type": "string"}, "ports": {"type": "array", "items": {"type": "integer"}}}},
+    "Zone": {"type": "object", "required": ["networkIds"], "properties": {"id": {"type": "string"}, "networkIds": {"type": "array", "items": {"type": "string"}}}}}}}`
+
+// emptyListsTest is a test written into the generated package: a required list goes out as [] when it holds nothing and as it is
+// when it holds something, and the caller's record is left as it was.
+const emptyListsTest = `package mini
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestEmptyLists(t *testing.T) {
+	t.Parallel()
+
+	zone := NewZone{Name: "lan"}
+	sent, err := json.Marshal(zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "{\"hosts\":[],\"name\":\"lan\",\"networkIds\":[]}"; string(sent) != want {
+		t.Errorf("sent %s, want %s", sent, want)
+	}
+	if zone.NetworkIds != nil || zone.Hosts != nil {
+		t.Errorf("the caller's record was changed: %+v", zone)
+	}
+
+	sent, err = json.Marshal(&NewZone{Name: "lan", NetworkIds: []string{"a"}, Hosts: []Host{{Address: "10.0.0.1"}}, Aliases: []string{"home"}, Notes: []string{"n"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "{\"aliases\":[\"home\"],\"hosts\":[{\"address\":\"10.0.0.1\"}],\"name\":\"lan\",\"networkIds\":[\"a\"],\"notes\":[\"n\"]}"; string(sent) != want {
+		t.Errorf("sent %s, want %s", sent, want)
+	}
+
+	// a record that keeps other keys sends them beside the empty list
+	sent, err = json.Marshal(Policy{Name: "web", Extra: map[string]any{"log": true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy map[string]any
+	if err := json.Unmarshal(sent, &policy); err != nil {
+		t.Fatal(err)
+	}
+	if ports, ok := policy["ports"].([]any); !ok || len(ports) != 0 || policy["log"] == nil || policy["name"] != "web" {
+		t.Errorf("sent %s, want ports as an empty list beside name and log", sent)
+	}
+}
+`
+
+// With SendEmptyLists a list the document requires goes out as [] when it holds nothing, in the records a request sends: one that
+// may be null, one not required and a record only ever answered are as they were. Without it nothing is generated for it.
+//
+//nolint:paralleltest // writes the testdata package the other tests would remove
+func TestSendEmptyLists(t *testing.T) {
+	spec, err := openapi.Parse([]byte(emptyListsSpec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Service{Name: "mini", Package: "mini", Naming: config.OperationIDNaming, Auth: "APIKey", ExtraKeys: true}
+	svc, err := importer.FromSpec(cfg, spec, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := generateInModule(t, svc, generator.Options{})
+	if src := read(t, dir, "zones_model_newzone.go"); strings.Contains(src, "MarshalJSON") || !strings.Contains(src, "`json:\"networkIds,omitzero\"`") {
+		t.Errorf("without SendEmptyLists the record is not as it was:\n%s", src)
+	}
+
+	cfg.SendEmptyLists = true
+	if svc, err = importer.FromSpec(cfg, spec, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	dir = generateInModule(t, svc, generator.Options{})
+	if err := os.WriteFile(filepath.Join(dir, "emptylists_check_test.go"), []byte(emptyListsTest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goTool(t, dir, "vet")
+	goTool(t, dir, "test")
+
+	src := read(t, dir, "zones_model_newzone.go")
+	for _, want := range []string{"NetworkIds []string `json:\"networkIds\"`", "Hosts []Host `json:\"hosts\"`", "`json:\"aliases,omitzero\"`", "`json:\"notes,omitzero\"`", "if m.NetworkIds == nil {\n\t\tm.NetworkIds = []string{}\n\t}"} {
+		if !strings.Contains(strings.Join(strings.Fields(src), " "), strings.Join(strings.Fields(want), " ")) {
+			t.Errorf("the record sent lacks %q:\n%s", want, src)
+		}
+	}
+	if src := read(t, dir, "zones_model_zone.go"); strings.Contains(src, "MarshalJSON") || !strings.Contains(src, "`json:\"networkIds,omitzero\"`") {
+		t.Errorf("a record only ever answered was changed:\n%s", src)
+	}
+}

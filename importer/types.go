@@ -367,14 +367,17 @@ func (im *importer) objectModel(name, schemaName string, s *openapi.Schema) defi
 		seen[fname] = prop
 		// a run of numbered keys is a map by number: none of them need be there, so it is never required
 		numbered := ps.Numbered && strings.HasSuffix(prop, openapi.NumberedMark) && prop != openapi.NumberedMark
+		typ := im.typeRef(ps, name, fname)
 		m.Fields = append(m.Fields, definitions.Field{
 			Name:        fname,
 			JSONName:    prop,
 			Description: cleanText(ps.Description),
-			Type:        im.typeRef(ps, name, fname),
+			Type:        typ,
 			Nullable:    ps.Nullable && !numbered,
 			Required:    im.cfg.SendRequired && slices.Contains(s.Required, prop) && !numbered,
 			Numbered:    numbered,
+			// kept only in the records a request sends, once those are known (sendEmptyLists)
+			SendsEmpty: im.cfg.SendEmptyLists && typ.Type == definitions.List && slices.Contains(s.Required, prop) && !ps.Nullable && !numbered,
 		})
 	}
 	if _, others := s.Additional(); others && im.cfg.ExtraKeys && len(m.Fields) > 0 {

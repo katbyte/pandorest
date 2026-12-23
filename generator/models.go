@@ -132,7 +132,7 @@ func (g *gen) modelFile(m *definitions.Model) string {
 			fmt.Fprintf(&b, "\t%s map[string]any `json:\"-\" pandorest:\"extra\"`\n", extraField(m))
 		}
 		b.WriteString("}\n")
-		b.WriteString(extraMethods(m))
+		b.WriteString(g.extraMethods(m))
 		b.WriteString(g.accessors(m))
 		b.WriteString(g.commandReaders(m))
 		b.WriteString(g.settingHelpers(m))
@@ -239,9 +239,18 @@ func extraField(m *definitions.Model) string {
 	return "Extra"
 }
 
-// extraMethods read and write a record that keeps keys beyond its fields, through a copy of its type with no methods, so the
-// fields are read and written as any record's are.
-func extraMethods(m *definitions.Model) string {
+// extraMethods read and write a record that keeps keys beyond its fields, or numbered keys, or that sends a list as [] when it holds
+// nothing, through a copy of its type with no methods, so the fields are read and written as any record's are.
+func (g *gen) extraMethods(m *definitions.Model) string {
+	// each list the server must be sent, made an empty one where it is nil: the record is a copy, so the caller's is left as it was
+	var filled strings.Builder
+	for i := range m.Fields {
+		if f := &m.Fields[i]; f.SendsEmpty {
+			fmt.Fprintf(&filled, "\tif m.%[1]s == nil {\n\t\tm.%[1]s = %[2]s{}\n\t}\n", f.Name, g.fieldType(m, f))
+		}
+	}
+	fill := filled.String()
+
 	// each field of numbered keys, named for the base client: net0, net1 and so on into m.NetN
 	var named strings.Builder
 	for _, f := range m.Fields {
@@ -256,14 +265,17 @@ func extraMethods(m *definitions.Model) string {
 	case m.ExtraKeys:
 		extra := extraField(m)
 		fmt.Fprintf(&b, "\n// MarshalJSON writes the record's fields and its %s keys.\n", extra)
-		fmt.Fprintf(&b, "func (m %s) MarshalJSON() ([]byte, error) {\n\ttype plain %s\n\n\treturn client.MarshalExtra(plain(m), m.%s%s)\n}\n", m.Name, m.Name, extra, numbered)
+		fmt.Fprintf(&b, "func (m %s) MarshalJSON() ([]byte, error) {\n\ttype plain %s\n%s\n\treturn client.MarshalExtra(plain(m), m.%s%s)\n}\n", m.Name, m.Name, fill, extra, numbered)
 		fmt.Fprintf(&b, "\n// UnmarshalJSON reads the record's fields, and the keys no field has into %s.\n", extra)
 		fmt.Fprintf(&b, "func (m *%s) UnmarshalJSON(data []byte) (err error) {\n\ttype plain %s\n\tm.%s, err = client.UnmarshalExtra(data, (*plain)(m)%s)\n\n\treturn err\n}\n", m.Name, m.Name, extra, numbered)
 	case numbered != "":
 		b.WriteString("\n// MarshalJSON writes the record's fields, and each numbered key under its name and number.\n")
-		fmt.Fprintf(&b, "func (m %s) MarshalJSON() ([]byte, error) {\n\ttype plain %s\n\n\treturn client.MarshalNumbered(plain(m)%s)\n}\n", m.Name, m.Name, numbered)
+		fmt.Fprintf(&b, "func (m %s) MarshalJSON() ([]byte, error) {\n\ttype plain %s\n%s\n\treturn client.MarshalNumbered(plain(m)%s)\n}\n", m.Name, m.Name, fill, numbered)
 		b.WriteString("\n// UnmarshalJSON reads the record's fields, and each key that is a name and a number into that name's field.\n")
 		fmt.Fprintf(&b, "func (m *%s) UnmarshalJSON(data []byte) error {\n\ttype plain %s\n\n\treturn client.UnmarshalNumbered(data, (*plain)(m)%s)\n}\n", m.Name, m.Name, numbered)
+	case fill != "":
+		b.WriteString("\n// MarshalJSON writes the record with each list the server must be sent as [] when it holds nothing.\n")
+		fmt.Fprintf(&b, "func (m %s) MarshalJSON() ([]byte, error) {\n\ttype plain %s\n%s\n\treturn json.Marshal(plain(m))\n}\n", m.Name, m.Name, fill)
 	}
 
 	return b.String()

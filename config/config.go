@@ -324,6 +324,10 @@ type Service struct {
 	// as "" rather than not at all (Radarr refuses host settings saved
 	// without theirs). Without it required is not read.
 	SendRequired bool
+	// SendEmptyLists sends a list the document requires, in the records a request sends, as [] when it holds nothing, for a server
+	// that refuses the record without it (UniFi Network: "networkIds must not be null"). A list the document says may be null is
+	// left alone. Without it an empty list is left out, or sent as null with SendRequired.
+	SendEmptyLists bool
 	// WrittenWhole names the object schemas callers read and write back
 	// whole - settings objects - whose empty strings and zero numbers the
 	// generated models send rather than leave out: the server reads a field

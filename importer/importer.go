@@ -162,6 +162,7 @@ func FromSpec(cfg config.Service, spec *openapi.Spec, applied []string, log func
 	if cfg.SendNull {
 		sendNull(svc)
 	}
+	sendEmptyLists(svc)
 	if err := definitions.Validate(svc); err != nil {
 		return nil, err
 	}
@@ -275,6 +276,17 @@ func sendNull(svc *definitions.Service) {
 		m := models[name]
 		for i := range m.Fields {
 			m.Fields[i].SendsNull = m.Fields[i].Nullable
+		}
+	}
+}
+
+// sendEmptyLists keeps the mark on a required list only in the records a request sends: a record only ever answered is never written,
+// and stays as it was.
+func sendEmptyLists(svc *definitions.Service) {
+	sent := svc.SentModels()
+	for name, m := range svc.Models() {
+		for i := range m.Fields {
+			m.Fields[i].SendsEmpty = m.Fields[i].SendsEmpty && sent[name]
 		}
 	}
 }

@@ -70,12 +70,12 @@ const everySpec = `{"openapi": "3.0.1", "info": {"title": "Every", "version": "1
     "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/CommandResource"}}}}}}}},
   "components": {"schemas": {
     "Kind": {"type": "string", "enum": ["Big", "Small"]},
-    "Thing": {"type": "object", "required": ["id", "name"], "properties": {"id": {"type": "integer"}, "name": {"type": "string", "nullable": true}, "enabled": {"type": "boolean"},
+    "Thing": {"type": "object", "required": ["id", "name", "tags"], "properties": {"id": {"type": "integer"}, "name": {"type": "string", "nullable": true}, "enabled": {"type": "boolean"},
       "size": {"type": "integer", "format": "int64", "nullable": true}, "tags": {"type": "array", "items": {"type": "string"}}, "kind": {"$ref": "#/components/schemas/Kind"},
       "made": {"type": "string", "format": "date-time"}, "day": {"type": "string", "format": "date", "nullable": true}, "parent": {"$ref": "#/components/schemas/Thing"},
       "extra": {"type": "object"}, "weight": {"type": "number"}, "seen": {"type": "string"}, "born": {"type": "string"}, "updated": {"type": "string"}, "due": {"type": "string"},
       "stamp": {"type": "integer"}, "status": {"type": "string"}}},
-    "NewThing": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}, "start": {"type": "boolean", "nullable": true}, "note": {"type": "string", "nullable": true},
+    "NewThing": {"type": "object", "required": ["name", "labels"], "properties": {"name": {"type": "string"}, "labels": {"type": "array", "items": {"type": "string"}}, "start": {"type": "boolean", "nullable": true}, "note": {"type": "string", "nullable": true},
       "target": {"oneOf": [{"$ref": "#/components/schemas/Disk"}, {"$ref": "#/components/schemas/Share"}], "discriminator": {"propertyName": "type", "mapping": {"disk": "#/components/schemas/Disk", "share": "#/components/schemas/Share"}}},
       "owner": {"oneOf": [{"type": "string"}, {"$ref": "#/components/schemas/Share"}]}}},
     "Disk": {"type": "object", "required": ["type"], "properties": {"type": {"type": "string"}, "path": {"type": "string"}, "readonly": {"type": "boolean"}}},
@@ -169,6 +169,7 @@ var settings = append([]together{
 	{name: "PreferJSON", on: func(cfg *config.Service, _ *generator.Options) { cfg.PreferJSON = true }},
 	{name: "SendNull", on: func(cfg *config.Service, _ *generator.Options) { cfg.SendNull = true }},
 	{name: "SendRequired", on: func(cfg *config.Service, _ *generator.Options) { cfg.SendRequired = true }},
+	{name: "SendEmptyLists", on: func(cfg *config.Service, _ *generator.Options) { cfg.SendEmptyLists = true }},
 	{name: "TextAnswers", on: func(cfg *config.Service, _ *generator.Options) { cfg.TextAnswers = true }},
 	{name: "Tuples", on: func(cfg *config.Service, _ *generator.Options) { cfg.Tuples = true }},
 	{name: "TypedUnions", on: func(cfg *config.Service, _ *generator.Options) { cfg.TypedUnions = true }},
@@ -208,6 +209,9 @@ var everyCalls = "{" + strings.Join([]string{methodsOf(callMethods), methodsOf(t
         }}
       }
     }}]},
+  "device.tag": {"description": "Label a device.", "roles": ["FULL_ADMIN"], "accepts": [{"title": "DeviceTags", "type": "object", "_name_": "tags", "_required_": true, "properties": {
+      "labels": {"title": "labels", "type": "array", "items": {"type": "string"}, "_name_": "labels", "_required_": true}}}],
+    "returns": [{"title": "result", "type": "null", "_name_": "result", "_required_": true}]},
   "device.raw": {"description": "What a device says of itself.", "roles": ["READONLY_ADMIN"], "accepts": [], "returns": [{"title": "result", "_name_": "result", "_required_": true}]}
 `}, ",") + "}"
 
@@ -229,6 +233,7 @@ var callSettings = []together{
 	{name: "Tuples", on: func(cfg *config.Service, _ *generator.Options) { cfg.Tuples = true }},
 	{name: "SendNull", on: func(cfg *config.Service, _ *generator.Options) { cfg.SendNull = true }},
 	{name: "SendRequired", on: func(cfg *config.Service, _ *generator.Options) { cfg.SendRequired = true }},
+	{name: "SendEmptyLists", on: func(cfg *config.Service, _ *generator.Options) { cfg.SendEmptyLists = true }},
 	{name: "Flags", on: func(cfg *config.Service, _ *generator.Options) { cfg.Flags = true }},
 	{name: "KeepNull", on: func(cfg *config.Service, _ *generator.Options) { cfg.KeepNull = []string{"RegistryEntry.area_id"} }},
 	{name: "Dates", on: func(cfg *config.Service, _ *generator.Options) { cfg.Dates = callDate }},

@@ -13,6 +13,7 @@
 - **A yes or no can be 1 or 0,** as Proxmox VE reads and writes one. `Flags` turns it on.
 - **A number written as text is read.** A `NumbersAsText` workaround names each, held as `client.Integer` or `client.Decimal`.
 - **A record can learn fields its document leaves out,** from what a real server sent. `LearnFields` turns it on.
+- **A required list can be sent as `[]`.** `SendEmptyLists` turns it on, for a server that refuses a record without it.
 - **Numbered keys are one field.** Proxmox VE's `net[n]` is a map by number, read from and written as `net0`, `net1`.
 
 ## v0.18.0 (2026-12-21)

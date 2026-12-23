@@ -442,6 +442,10 @@ func (g *gen) fieldTag(m *definitions.Model, f *definitions.Field) string {
 	if f.SendsNull && !f.Required {
 		return f.JSONName + ",omitzero"
 	}
+	if f.SendsEmpty {
+		// always sent: the record writes it as [] when it holds nothing
+		return f.JSONName
+	}
 	if f.Required || (yesOrNo(f.Type) && !g.boolPointer(m, f)) {
 		return f.JSONName
 	}

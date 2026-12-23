@@ -54,6 +54,7 @@ A repository that vendors its dependencies takes a new pandorest in this order: 
 | `WrittenWhole` | settings schemas read and written back whole, whose empty strings and zeros are sent rather than left out |
 | `Settings` | the record a server keeps one of a thing's settings in, as the *arr keep an indexer's (`Field`). The package gets `FieldNamed`, `FieldText`, `FieldNumber` and `FieldNumbers` to read one by name, ignoring case and underscores, and `SetFields` to set them by name, each value made what its setting holds |
 | `SendRequired` | a property the document requires is always sent |
+| `SendEmptyLists` | in a record a request sends, a list the document requires is sent as `[]` when it holds nothing, for a server that refuses the record without it (UniFi Network). A list that may be null is left alone. Off, an empty list is left out, or sent as null with `SendRequired` |
 | `PreferJSON` | a response that lists JSON beside another type answers JSON, not a file |
 | `TextAnswers` | an answer labelled `text/plain` is short text read whole into a string and closed, not a file left open for the caller (Audiobookshelf answers `OK` to most writes). One declared `format: binary`, or by the `File` workaround, stays a file |
 | `ExpectSameShape` | a status outside 2xx that answers the success shape is expected, not an error |

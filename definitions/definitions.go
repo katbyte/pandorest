@@ -328,6 +328,9 @@ type Field struct {
 	// SendsNull makes the generated field a client.Nullable, which tells left out, null and a value apart: the fields the document
 	// says may be null, in the records a request sends, of a service whose config sets SendNull.
 	SendsNull bool `json:"SendsNull,omitempty"`
+	// SendsEmpty makes the generated record send the field, a list, as [] when it holds nothing: the lists the document requires and
+	// says are never null, in the records a request sends, of a service whose config sets SendEmptyLists.
+	SendsEmpty bool `json:"SendsEmpty,omitempty"`
 	// Numbered marks a field that stands for a run of keys, its JSONName with a number in place of the NumberedMark it ends in
 	// (net[n] for net0, net1): the generated field is a map by number of its Type, read from and written as those keys.
 	Numbered bool `json:"Numbered,omitempty"`
