@@ -695,8 +695,13 @@ func (g *gen) inline(o *definitions.Operation) bool {
 // what the pointer's nil said; an optional list is taken as its elements,
 // a required one as the slice.
 func (g *gen) inlineType(opt *definitions.Option) string {
-	if opt.Type.Type == definitions.List {
+	switch opt.Type.Type {
+	case definitions.List:
 		return g.goType(*opt.Type.NestedItem)
+	case definitions.Flag:
+		// sent as 1 or 0, and still a plain yes or no to the caller
+		return "bool"
+	default:
 	}
 
 	return g.goType(opt.Type)

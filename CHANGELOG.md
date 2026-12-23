@@ -7,6 +7,8 @@
 - **Fixed: a list stopped early on a server that caps its page,** as UniFi does at 200. It now walks to the total.
 - **Fixed: five Proxmox VE calls took nothing,** such as making a storage. Each now takes one record with every kind's fields.
 - **Fixed: a download was learned as an answer's shape** when the file read as JSON. It is now noted as a file.
+- **Fixed: the sweep could not call a paged list empty** when the server sent back its page size beside no rows.
+- **Fixed: a generated test failed for a text answer** on a server that wraps its answers.
 - **A yes or no can be 1 or 0,** as Proxmox VE reads and writes one. `Flags` turns it on.
 - **A number written as text is read.** A `NumbersAsText` workaround names each, held as `client.Integer` or `client.Decimal`.
 - **A record can learn fields its document leaves out,** from what a real server sent. `LearnFields` turns it on.

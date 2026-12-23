@@ -20,7 +20,7 @@ A path parameter's value is looked up in `Fixtures.Path` by the literal segments
 
 An event stream never ends, so the sweep reads as far as the first event and hangs up. One that sends no event in `EventWait`, ten seconds unless set, is held to that like an empty list.
 
-Every operation either answers with something or has a `Case` that says why not: skipped, an error status, an answer that does not decode, or an empty one, each with its reason. A case whose operation starts answering fails the sweep, so a stale case is removed the way a stale workaround is. So does a case that names no GET. `Strict` also fails any key the model has no field for.
+Every operation either answers with something or has a `Case` that says why not: skipped, an error status, an answer that does not decode, or an empty one, each with its reason. A paged list with no rows counts as empty for such a case, whatever else its page says. A case whose operation starts answering fails the sweep, so a stale case is removed the way a stale workaround is. So does a case that names no GET. `Strict` also fails any key the model has no field for.
 
 At the end of a run the sweep logs what it came to:
 

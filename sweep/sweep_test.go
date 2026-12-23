@@ -142,6 +142,10 @@ func (s sdk) GetThing(ctx context.Context, id int) (result[item], error) {
 	return get[item](ctx, s.c, "/things/"+url.PathEscape(strings.Repeat("x", id)), nil)
 }
 
+func (s sdk) GetNoRows(ctx context.Context) (result[page], error) {
+	return get[page](ctx, s.c, "/norows", nil)
+}
+
 func (s sdk) GetNone(ctx context.Context) (result[page], error) {
 	return get[page](ctx, s.c, "/none", nil)
 }
@@ -230,6 +234,7 @@ var served = answers{
 	"/config/items/1": {http.StatusOK, `{"Id": "1", "Name": "settings"}`},
 	"/things/":        {http.StatusOK, `{"Id": "none"}`},
 	"/none":           {http.StatusOK, `{"Items": [], "Total": 0}`},
+	"/norows":         {http.StatusOK, `{"Items": [], "Total": 6}`},
 	"/lookup":         {http.StatusOK, `{"Id": "l", "Name": "looked up"}`},
 	"/byids":          {http.StatusOK, `{"Id": "b", "Name": "by ids"}`},
 	"/gone":           {http.StatusNotFound, "no"},
@@ -284,6 +289,8 @@ func service() *definitions.Service {
 		{Name: "exact", Field: "Exact", In: definitions.InQuery, Type: definitions.TypeRef{Type: definitions.Boolean}},
 		{Name: "since", Field: "Since", In: definitions.InQuery, Type: definitions.TypeRef{Type: definitions.DateTime}},
 	}
+	noRows := op("GetNoRows", "/norows", ref("Page"))
+	noRows.Pageable = &definitions.Pageable{ItemsField: "Items", TotalField: "Total"}
 	one := op("GetItem", "/items/{id}", ref("Item"))
 	one.PathParameters = []definitions.PathParameter{{Name: "id", Argument: "id", Type: definitions.TypeRef{Type: definitions.ID, ReferenceName: "ItemID"}}}
 	settings := op("GetItemSettings", "/config/items/{id}", ref("Item"))
@@ -298,7 +305,7 @@ func service() *definitions.Service {
 
 	return &definitions.Service{Name: "mini", Groups: []definitions.Group{{Name: "Items", Operations: []definitions.Operation{
 		list, one, settings, thing, lookup, byIDs,
-		op("GetNone", "/none", ref("Page")), op("GetGone", "/gone", ref("Item")), op("GetPage", "/page", ref("Item")),
+		noRows, op("GetNone", "/none", ref("Page")), op("GetGone", "/gone", ref("Item")), op("GetPage", "/page", ref("Item")),
 		op("GetLost", "/lost", ref("Page")), op("GetExtra", "/extra", ref("Page")),
 		op("GetFile", "/file", &definitions.Body{ContentType: "application/octet-stream", Type: definitions.TypeRef{Type: definitions.RawFile}}),
 		op("GetEvents", "/events", events()),
@@ -383,6 +390,9 @@ func TestOperation(t *testing.T) {
 		{name: "an empty answer", op: "GetNone", fail: "GET /none answers with nothing, which decodes into any model"},
 		{name: "an empty answer, as its case says", op: "GetNone", c: sweep.Case{Empty: "nothing is there on a fresh server"}, note: "answers with nothing, as expected: nothing is there on a fresh server"},
 		{name: "an answer its case says is empty", op: "GetItems", c: sweep.Case{Empty: "stale"}, fail: "GET /items now answers with something; drop its Empty case (stale)"},
+		{name: "a paged list with no rows, beside what else it answers", op: "GetNoRows"},
+		{name: "a paged list with no rows that may be empty", op: "GetNoRows", c: sweep.Case{MayBeEmpty: "it follows the fixtures"}, note: "may answer with nothing (it did: true): it follows the fixtures"},
+		{name: "a paged list with no rows, as its case says", op: "GetNoRows", c: sweep.Case{Empty: "no rows on a fresh server"}, note: "answers with nothing, as expected: no rows on a fresh server"},
 		{name: "an answer that may be empty", op: "GetNone", c: sweep.Case{MayBeEmpty: "it follows the image"}, note: "may answer with nothing (it did: true): it follows the image"},
 
 		{name: "an undocumented status", op: "GetGone", fail: "GET /gone: GET /gone: HTTP 404"},
@@ -634,7 +644,7 @@ func TestRun(t *testing.T) {
 
 	s, queries := newSweep(t, served)
 	s.Cases = map[string]sweep.Case{
-		"GetNone": {Empty: "nothing is there on a fresh server"},
+		"GetNone": {Empty: "nothing is there on a fresh server"}, "GetNoRows": {Empty: "no rows on a fresh server"},
 		"GetGone": {Status: http.StatusNotFound, Why: "gone from the server"},
 		"GetPage": {Decode: true, Why: "it answers a page"},
 		"GetLost": {Skip: "its model is wrong, and a workaround is on its way"},
@@ -644,7 +654,7 @@ func TestRun(t *testing.T) {
 	s.Run(t)
 
 	// every GET but the skipped one was called, and the DELETE was not; the probe is one call more
-	if len(*queries) != 13 || !slices.Contains(*queries, "/items/zz?") || slices.ContainsFunc(*queries, func(q string) bool { return strings.HasPrefix(q, "/lost") }) {
+	if len(*queries) != 14 || !slices.Contains(*queries, "/items/zz?") || slices.ContainsFunc(*queries, func(q string) bool { return strings.HasPrefix(q, "/lost") }) {
 		t.Errorf("the server saw %d requests: %q", len(*queries), *queries)
 	}
 }
