@@ -93,8 +93,8 @@ func TestLearnAnswersJSONRPC(t *testing.T) {
   "thing/mixed": {"accepts": [], "returns": [{"type": "array", "items": {"type": "object", "additionalProperties": {}}}]}
 }`
 	answers := seen(t, map[string]string{
-		"thing/list":   `[{"id": "a", "icon": null, "made": "2026-12-08T03:07:38Z"}]`,
-		"thing/get":    `{"id": "b", "icon": "mdi:x", "made": "2026-12-08T03:07:38Z", "floor": "up"}`,
+		"thing/list":   `[{"id": "a", "icon": null, "made": "2026-12-08T03:07:38Z", "load": 0, "uses": 0}]`,
+		"thing/get":    `{"id": "b", "icon": "mdi:x", "made": "2026-12-08T03:07:38Z", "floor": "up", "load": 0, "uses": 2}`,
 		"thing/states": `[{"light.kitchen": "on"}]`,
 		"thing/count":  `"seven"`,
 	})
@@ -112,7 +112,8 @@ func TestLearnAnswersJSONRPC(t *testing.T) {
 			t.Errorf("%s answers %s, want %s", op, types[op], want)
 		}
 	}
-	for field, want := range map[string]string{"id": "String", "icon": "String or null", "made": "DateTime", "floor": "String"} {
+	// a number only ever 0 may have a fraction, and one seen once as a whole number is whole
+	for field, want := range map[string]string{"id": "String", "icon": "String or null", "made": "DateTime", "floor": "String", "load": "Double", "uses": "Integer"} {
 		if got := models["Thing"][field]; got != want {
 			t.Errorf("Thing.%s is %s, want %s (the record is %v)", field, got, want, models["Thing"])
 		}
@@ -228,7 +229,7 @@ func TestLearnAnswersOfARecordThatHoldsItself(t *testing.T) {
 }
 
 // With LearnFields a record the document describes gains the fields a real server was seen to send that it leaves out, in a named record
-// and in one written in place, at any depth, each never required. A key that differs from a field only in case, or that is one of a
+// and in one written in place, at any depth, each never required. One only ever 0 is a number that may have a fraction. A key that differs from a field only in case, or that is one of a
 // numbered field's, is that field's and adds nothing. Without the setting the records are as the document says.
 func TestLearnFields(t *testing.T) {
 	t.Parallel()
@@ -239,7 +240,7 @@ func TestLearnFields(t *testing.T) {
     "Uptime": {"type": "integer"}, "memory": {"type": "object", "properties": {"total": {"type": "integer"}}}, "net[n]": {"type": "string", "x-numbered": true}}}}}}}}}},
   "components": {"schemas": {"Node": {"type": "object", "required": ["node"], "properties": {"node": {"type": "string"}, "status": {"type": "string"}}}}}}`
 	answers := seen(t, map[string]string{
-		"GET /nodes":  `[{"node": "a", "status": "online", "disk": 5, "maxdisk": 10.5, "type": "node"}]`,
+		"GET /nodes":  `[{"node": "a", "status": "online", "disk": 5, "maxdisk": 10.5, "type": "node", "wait": 0}]`,
 		"GET /status": `{"uptime": 5, "memory": {"total": 1, "free": 2}, "kversion": "6", "swap": {"total": 1}, "net0": "virtio"}`,
 	})
 	cfg := config.Service{Name: "nodes", Package: "nodes", Naming: config.OperationIDNaming}
@@ -258,7 +259,7 @@ func TestLearnFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	for record, want := range map[string]map[string]string{
-		"Node":                  {"node": "String", "status": "String", "disk": "Integer", "maxdisk": "Double", "type": "String"},
+		"Node":                  {"node": "String", "status": "String", "disk": "Integer", "maxdisk": "Double", "type": "String", "wait": "Double"},
 		"GetStatusAnswer":       {"Uptime": "Integer", "memory": "Reference(GetStatusAnswerMemory)", "net[n]": "String", "kversion": "String", "swap": "Reference(GetStatusAnswerSwap)"},
 		"GetStatusAnswerMemory": {"total": "Integer", "free": "Integer"},
 		"GetStatusAnswerSwap":   {"total": "Integer"},

@@ -3,9 +3,12 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/katbyte/pandorest/shapes"
 )
 
 // services is a repository's service list, as its main hands it to pandorest.
@@ -187,5 +190,29 @@ func TestDatesLayouts(t *testing.T) {
 	}
 	if got := (Dates{}).Layouts(); got != nil {
 		t.Errorf("unset Layouts = %q", got)
+	}
+}
+
+// A Proxmox document's fields have dashes in their names, so its notes take a dash for no key unless the service says what marks one.
+func TestAnswerNotes(t *testing.T) {
+	t.Parallel()
+
+	own := regexp.MustCompile(`^\d`)
+	for name, tc := range map[string]struct {
+		svc  Service
+		want *regexp.Regexp
+	}{
+		"an OpenAPI document":              {Service{}, nil},
+		"a Proxmox document":               {Service{Document: ProxmoxDocument}, shapes.DashedNotField},
+		"a Proxmox document with its own":  {Service{Document: ProxmoxDocument, AnswerRules: shapes.Rules{NotField: own}}, own},
+		"an OpenAPI document with its own": {Service{AnswerRules: shapes.Rules{NotField: own}}, own},
+	} {
+		if got := tc.svc.AnswerNotes().Rules.NotField; got != tc.want {
+			t.Errorf("%s notes with NotField %v, want %v", name, got, tc.want)
+		}
+	}
+
+	if svc := (Service{Document: ProxmoxDocument}); svc.AnswerNotes().Rules.NotField == nil || svc.AnswerRules.NotField != nil {
+		t.Error("the service's own rules were changed, where only the notes' are filled in")
 	}
 }

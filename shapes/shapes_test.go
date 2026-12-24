@@ -79,6 +79,69 @@ func TestMergingKeepsWhatEitherAnswerSaw(t *testing.T) {
 	}
 }
 
+// A number only ever 0 does not say whether it is whole, so it is noted apart until another number is seen there, and it does not stop a
+// field of its name borrowing a kind.
+func TestANumberOnlyEverZeroIsNotYetWholeOrAFraction(t *testing.T) {
+	t.Parallel()
+
+	s := shaped(t, "node.status", `{"wait": 0, "under": -0, "load": 0.0, "count": 2}`)
+	for field, want := range map[string]string{"wait": Zero, "under": Zero, "load": Number, "count": Integer} {
+		if got := s.Fields[field].Kind(); got != want {
+			t.Errorf("%s is seen as %q, want %q", field, got, want)
+		}
+	}
+
+	zero := shaped(t, "m", `0`)
+	for other, want := range map[string]string{`0`: Zero, `3`: Integer, `0.02`: Number} {
+		for _, merged := range []*Shape{Merge(zero, shaped(t, "m", other)), Merge(shaped(t, "m", other), zero)} {
+			if merged.Kind() != want {
+				t.Errorf("0 and %s is %+v, want %q", other, merged, want)
+			}
+		}
+	}
+
+	// a whole number noted before 0 was told apart stays whole
+	var kept File
+	if err := json.Unmarshal([]byte(`{"m": {"kinds": ["integer"]}}`), &kept); err != nil {
+		t.Fatal(err)
+	}
+	if merged := Merge(kept["m"], zero); merged.Kind() != Integer {
+		t.Errorf("a kept whole number and 0 is %+v, want a whole number", merged)
+	}
+
+	f := File{
+		"a.get": shaped(t, "a.get", `{"size": null}`),
+		"b.get": shaped(t, "b.get", `{"size": 0}`),
+		"c.get": shaped(t, "c.get", `{"size": 3}`),
+	}
+	if got := f.Borrowed(); got["a.get"].Fields["size"].Kind() != Integer || got["b.get"].Fields["size"].Kind() != Zero {
+		t.Errorf("size is %+v where it was null and %+v where it was 0, want a whole number borrowed and 0 left", got["a.get"].Fields["size"], got["b.get"].Fields["size"])
+	}
+}
+
+// A server whose fields have dashes in their names is given a rule that takes a dash for no key.
+func TestADashMarksAKeyUnlessTheRulesSayFieldsHaveThem(t *testing.T) {
+	t.Parallel()
+
+	const answer = `{"prune-backups": {"keep-last": 3}, "storage": "local"}`
+
+	s, err := Rules{}.Of("GET /storage/{storage}", []byte(answer))
+	if err != nil || s.Keyed == nil {
+		t.Errorf("by the default rule the record is %+v, %v, want one kept by key", s, err)
+	}
+
+	s, err = Rules{NotField: DashedNotField}.Of("GET /storage/{storage}", []byte(answer))
+	if err != nil || s.Keyed != nil || s.Fields["prune-backups"].Fields["keep-last"].Kind() != Integer {
+		t.Errorf("with dashed fields the record is %+v, %v, want fields", s, err)
+	}
+
+	// what else marks a key still does
+	s, err = Rules{NotField: DashedNotField}.Of("GET /nodes", []byte(`{"pve1.lan": {"online": true}}`))
+	if err != nil || s.Keyed == nil {
+		t.Errorf("a name with a dot in it is %+v, %v, want a key", s, err)
+	}
+}
+
 func TestARecordKeptByKeyIsNotARecordOfFields(t *testing.T) {
 	t.Parallel()
 

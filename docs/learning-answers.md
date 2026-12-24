@@ -22,7 +22,7 @@ The file is `<name>-answers-<version>.json` beside the document (`AnswersPath`).
 Give the sweep `Notes` and save them after the run:
 
 ```go
-notes := &shapes.Notes{Rules: cfg.AnswerRules}
+notes := cfg.AnswerNotes()
 s := sweep.Sweep{Definitions: defs, Client: c, Notes: notes /* ... */}
 s.Run(t)
 if err := notes.Save(cfg.Path(cfg.AnswersPath(cfg.Version))); err != nil {
@@ -48,6 +48,7 @@ An answer is untyped when the document says nothing of what it holds: anything, 
 
 - A field seen as null and as text is text that may be null.
 - A field seen only as null, or a list seen only empty, borrows the kind the field of that name has everywhere else it was seen (`picture` above).
+- A number seen only as 0 is one that may have a fraction, since 0 does not say. Seen once as a whole number, it is whole.
 - A place seen as several kinds, or never as anything, stays `any`.
 - A JSON-RPC answer is named for its method (`ConfigAreaRegistryListResult`), unless the document names it. An OpenAPI one is named as any other.
 - An answer the document types is left as it says, whatever was seen, unless `LearnFields` is set.
@@ -83,7 +84,7 @@ A place is the method answered, or its verb and path (`GET /api/states/{entity_i
 | `AnythingEnds` | a place that holds whatever it is given, so no kind is noted however alike the ones seen were |
 | `Records` | a record several places answer, by the name its type takes, so a field set in one answer and empty in another is the same field in both. Here a space comes before the way down (`config/area_registry/list []`), since a path has braces of its own. In an OpenAPI document, a name the document already has is that model, so an answer reuses it (`images` as `[]MediaCover`). A record joined with a place inside it holds itself, as a folder holds folders; a list of methods cannot say that, and its import fails |
 | `KeyedAfter` | how many names make a record a list kept by key; 40 unless set |
-| `NotField` | what a name no field has looks like; unless set, one with a dot, space, colon, slash or dash, one starting with a digit, or a 32-character id. A server whose keys have capitals and whose fields do not adds `A-Z` |
+| `NotField` | what a name no field has looks like; unless set, one with a dot, space, colon, slash or dash, one starting with a digit, or a 32-character id. A server whose keys have capitals and whose fields do not adds `A-Z`. For a Proxmox document `cfg.AnswerNotes()` leaves the dash out, since its fields have them (`shapes.DashedNotField`) |
 | `Dates` | the layouts a text is a date in; RFC 3339 unless set |
 
 A `Records` place whose method was never answered fails the import, so a record is not half joined.
