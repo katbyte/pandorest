@@ -1,3 +1,7 @@
+## Unreleased
+
+- **Breaking: a plain `http` server is refused,** unless it is on this machine. `client.WithPlainHTTP()` allows one; `errors.Is(err, client.ErrPlainHTTP)` finds the refusal.
+
 ## v0.19.0 (2026-12-23)
 
 - **A list's total may be a 64-bit count in the answer,** as UniFi sends, and the list still gets its pagers.

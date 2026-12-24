@@ -157,9 +157,9 @@ func TestNew(t *testing.T) {
 
 	for url, want := range map[string]string{ //nolint:gosec // the password is the test: a refusal must not repeat it
 		"":                             "a server url is required",
-		"http://nas:8989\x7f":          "the server url cannot be read as one: it must be the address Arr answers on, e.g. http://nas:8989",
+		"http://nas:8989\x7f":          "the server url cannot be read as one: it must be the address Arr answers on, e.g. https://nas:8989",
 		"http://user:hunter2@nas:8989": "the server url must not contain credentials",
-		"nas:8989":                     `must be the address Arr answers on, with its scheme and host, e.g. http://nas:8989`,
+		"nas:8989":                     `must be the address Arr answers on, with its scheme and host, e.g. https://nas:8989`,
 		"ftp://nas":                    "must be the address Arr answers on",
 		"http://nas:8989?apikey=abc":   `server url "http://nas:8989?apikey=REDACTED" must not carry a query or a fragment`,
 		"http://nas:8989#top":          "must not carry a query or a fragment",
@@ -844,7 +844,7 @@ func TestOptions(t *testing.T) {
 		carried++
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}")), Request: r}, nil
 	})
-	c, err = arr.New("http://nowhere.invalid", client.APIKey("k"), client.WithTransport(base))
+	c, err = arr.New("https://nowhere.invalid", client.APIKey("k"), client.WithTransport(base))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -874,6 +874,70 @@ func TestOptions(t *testing.T) {
 	c.HTTPClient = moved.Client()
 	if _, err := execute(t, c, get("/x")); err == nil || !strings.Contains(err.Error(), "set the url to the address Arr answers on") {
 		t.Errorf("a redirect through a replaced http client = %v", err)
+	}
+}
+
+// A server on another machine is reached over https unless the caller allows plain http, and a redirect does not get round that.
+func TestPlainHTTP(t *testing.T) {
+	t.Parallel()
+
+	for _, url := range []string{"http://nas:8989", "http://192.168.1.10/arr", "http://localhost.example.com", "HTTP://nas:8989"} {
+		_, err := arr.New(url, client.APIKey("k"))
+		if !errors.Is(err, client.ErrPlainHTTP) || !strings.Contains(err.Error(), "use https") || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(url)) {
+			t.Errorf("New(%q) = %v, want it refused as plain http, naming the url", url, err)
+		}
+		if _, err := arr.New(url, client.APIKey("k"), client.WithPlainHTTP()); err != nil {
+			t.Errorf("New(%q) with plain http allowed = %v", url, err)
+		}
+	}
+
+	// this machine's own addresses, and https anywhere, need no asking
+	for _, url := range []string{"http://localhost:8989", "http://127.0.0.1:8989", "http://127.8.9.1", "http://[::1]:8989", "http://arr.localhost", "https://nas:8989"} {
+		if _, err := arr.New(url, client.APIKey("k")); err != nil {
+			t.Errorf("New(%q) = %v", url, err)
+		}
+	}
+
+	following := client.Service{FollowRedirects: true}
+	for to, allowed := range map[string]bool{"http://other/x": false, "http://127.0.0.1:1/x": true, "https://other/x": true} {
+		carried := 0
+		base := roundTripper(func(r *http.Request) (*http.Response, error) {
+			carried++
+			if carried == 1 {
+				return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": []string{to}}, Body: http.NoBody, Request: r}, nil
+			}
+
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}")), Request: r}, nil
+		})
+
+		c, err := following.New("https://nas", client.APIKey("k"), client.WithTransport(base))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = execute(t, c, get("/x"))
+		if followed := err == nil && carried == 2; followed != allowed || !allowed && (!errors.Is(err, client.ErrPlainHTTP) || carried != 1) {
+			t.Errorf("a redirect to %s = %v after %d requests, want followed %v", to, err, carried, allowed)
+		}
+	}
+
+	// with plain http allowed a redirect down to it is followed, as before
+	carried := 0
+	base := roundTripper(func(r *http.Request) (*http.Response, error) {
+		carried++
+		if carried == 1 {
+			return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": []string{"http://other/x"}}, Body: http.NoBody, Request: r}, nil
+		}
+
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}")), Request: r}, nil
+	})
+
+	c, err := following.New("https://nas", client.APIKey("k"), client.WithTransport(base), client.WithPlainHTTP())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := execute(t, c, get("/x")); err != nil || carried != 2 {
+		t.Errorf("a redirect to plain http, allowed = %v after %d requests", err, carried)
 	}
 }
 

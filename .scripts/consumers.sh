@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Says what a change to pandorest does to the servers built on it. Each is regenerated twice, with pandorest as it was at BASE and as
 # it is in this tree, and the two are compared; the server is then vetted and its tests run on the new client. A server that worked before
-# and does not now fails the run. One whose files only moved is listed, since a moved file is often what the change is for.
+# and does not now fails the run. One whose files only moved is listed, since a moved file is often what the change is for. A change the
+# changelog lists under Unreleased as "Breaking" is meant to break them: what breaks is still listed, and the run passes.
 #
 #   BASE            what to compare with: a commit, branch or tag (HEAD, so the tree is held against the last commit)
 #   CONSUMERS       the servers to check, by name ("sonarr unifi"); all of them when unset
@@ -44,6 +45,9 @@ checked() {
 
 	return 1
 }
+
+meant=0
+awk '/^## Unreleased/ { on = 1; next } /^## v/ { on = 0 } on && /^- \*\*Breaking/ { found = 1 } END { exit !found }' "$root/CHANGELOG.md" && meant=1
 
 broken=0
 {
@@ -109,7 +113,10 @@ done
 
 echo
 echo "The copies and logs are in $work"
-if [ $broken -gt 0 ]; then
+if [ $broken -gt 0 ] && [ $meant -eq 1 ]; then
+	echo "$broken broken by this change, which the changelog calls breaking"
+	printf '\n%s broken by this change, which the changelog calls breaking.\n' "$broken" >>"$summary"
+elif [ $broken -gt 0 ]; then
 	echo "$broken broken by this change"
 	exit 1
 fi
