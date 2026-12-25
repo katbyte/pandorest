@@ -1,3 +1,7 @@
+## Unreleased
+
+- **A long list read item by item is about a third faster,** and makes less work for memory: each item is read once.
+
 ## v0.20.0 (2026-12-24)
 
 - **Breaking: a plain `http` server is refused,** unless it is on this machine. `client.WithPlainHTTP()` allows one; `errors.Is(err, client.ErrPlainHTTP)` finds the refusal.

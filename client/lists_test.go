@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -139,5 +140,48 @@ func TestListIntoCutOff(t *testing.T) {
 	each := client.EachItem(t.Context(), func(listed) error { handed++; return nil })
 	if err := call(each, t, c, &[]listed{}); err == nil || !strings.Contains(err.Error(), "the answer was cut off after 2 items were handed over") || handed != 2 {
 		t.Errorf("EachItem after a cut-off answer = %d, %v", handed, err)
+	}
+}
+
+// An item that does not decode is read again from its own text, however far into a long answer it sits: the error shows that item and no other,
+// and a client made to leave out what does not fit keeps the rest of it, and every item after.
+func TestListIntoAnItemThatDoesNotDecode(t *testing.T) {
+	t.Parallel()
+
+	type sized struct {
+		Name string
+		Size int
+	}
+	var body strings.Builder
+	body.WriteString(`{"Before": {"x": [1, 2]}, "Items": [`)
+	for i := range 5000 {
+		switch i {
+		case 0:
+			body.WriteString(`{"Name": "first", "Size": 1}`)
+		case 3000:
+			body.WriteString(` , {"Name": 7, "Size": 3000}`)
+		default:
+			body.WriteString(`, {"Name": "item", "Size": ` + strconv.Itoa(i) + `}`)
+		}
+	}
+	body.WriteString(`], "After": 5}`)
+
+	c, _ := serve(t, arr, client.APIKey("secret"), answer(http.StatusOK, body.String()))
+	var page struct{ After int }
+	handed := 0
+	each := client.EachItem(t.Context(), func(sized) error { handed++; return nil }, "Items")
+	err := call(each, t, c, &page)
+	if err == nil || handed != 3000 || !strings.Contains(err.Error(), `an item of the list is not what this client reads there`) || !strings.HasSuffix(err.Error(), `: {"Name": 7, "Size": 3000}`) {
+		t.Errorf("a bad item = %d handed, %v", handed, err)
+	}
+
+	var misfits []string
+	c, _ = serve(t, arr, client.APIKey("secret"), answer(http.StatusOK, body.String()), client.WithMisfits(func(_ string, places []string) { misfits = places }))
+	var items []sized
+	if err := call(client.ListInto(t.Context(), &items, "Items"), t, c, &page); err != nil || len(items) != 5000 || page.After != 5 || len(misfits) != 1 || misfits[0] != "Name" {
+		t.Fatalf("a misfit = %d items, after %d, %v, %v", len(items), page.After, misfits, err)
+	}
+	if items[3000] != (sized{Size: 3000}) || items[2999] != (sized{Name: "item", Size: 2999}) || items[4999] != (sized{Name: "item", Size: 4999}) {
+		t.Errorf("around the misfit = %+v, %+v, last %+v", items[2999], items[3000], items[4999])
 	}
 }
