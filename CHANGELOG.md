@@ -1,3 +1,7 @@
+## Unreleased
+
+- **Breaking: a Proxmox document's whole numbers are `int64`,** so sizes over 2 GB read on 32-bit machines. `Int64` does the same for any service.
+
 ## v0.20.1 (2026-12-24)
 
 - **A long list read item by item is about a third faster,** and makes less work for memory: each item is read once.

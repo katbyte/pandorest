@@ -2,6 +2,7 @@ package importer
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1892,6 +1893,67 @@ func TestCommands(t *testing.T) {
 	} {
 		if err := workarounds.Commands(workarounds.About{Name: "x", Service: "arr"}, set).Apply(spec); err == nil {
 			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+// A whole number the document gives no size is an int, or an int64 for a service that sets Int64 and for a Proxmox document: in a record, a
+// path, an option and a list of them. One the document sizes is as it says, and the options a list pages by stay an int, so it still pages.
+func TestInt64(t *testing.T) {
+	t.Parallel()
+
+	const document = `{"openapi": "3.0.1", "info": {"title": "Disks", "version": "1"}, "paths": {
+  "/pools/{pool}/disks": {"get": {"operationId": "ListDisks", "tags": ["Disks"], "parameters": [
+    {"name": "pool", "in": "path", "required": true, "schema": {"type": "integer"}},
+    {"name": "offset", "in": "query", "schema": {"type": "integer"}}, {"name": "limit", "in": "query", "schema": {"type": "integer"}},
+    {"name": "over", "in": "query", "schema": {"type": "integer"}}, {"name": "depth", "in": "query", "schema": {"type": "integer", "format": "int32"}},
+    {"name": "ids", "in": "query", "schema": {"type": "array", "items": {"type": "integer"}}}],
+    "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Disks"}}}}}}}},
+  "components": {"schemas": {
+    "Disks": {"type": "object", "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Disk"}}, "total": {"type": "integer"}}},
+    "Disk": {"type": "object", "properties": {"size": {"type": "integer"}, "slot": {"type": "integer", "format": "int32"}, "used": {"type": "integer", "format": "int64"}, "parts": {"type": "array", "items": {"type": "integer"}}}}}}}`
+
+	narrow := map[string]string{"pool": "Integer", "offset": "Integer", "limit": "Integer", "over": "Integer", "depth": "Integer", "ids": "List[Integer]", "size": "Integer", "slot": "Integer", "used": "Integer64", "parts": "List[Integer]"}
+	wide := map[string]string{"pool": "Integer64", "offset": "Integer", "limit": "Integer", "over": "Integer64", "depth": "Integer", "ids": "List[Integer64]", "size": "Integer64", "slot": "Integer", "used": "Integer64", "parts": "List[Integer64]"}
+	for name, c := range map[string]struct {
+		set  func(*config.Service)
+		want map[string]string
+	}{
+		"as the document says": {func(*config.Service) {}, narrow},
+		"Int64":                {func(cfg *config.Service) { cfg.Int64 = true }, wide},
+		"a Proxmox document":   {func(cfg *config.Service) { cfg.Document = config.ProxmoxDocument }, wide},
+	} {
+		spec, err := openapi.Parse([]byte(document))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.Service{Name: "disks", Package: "disks", Naming: config.OperationIDNaming, Paging: &config.Paging{Start: "offset", Limit: "limit", Items: "items", Total: "total"}}
+		c.set(&cfg)
+		svc, err := FromSpec(cfg, spec, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		list := find(svc.Operations(), func(o *definitions.Operation) bool { return o.Name == "ListDisks" })
+		if list == nil || (*list).Pageable == nil {
+			t.Fatalf("%s: ListDisks does not page: %+v", name, list)
+		}
+		got := map[string]string{}
+		for _, p := range (*list).PathParameters {
+			got[p.Name] = p.Type.String()
+		}
+		for _, o := range (*list).Options {
+			got[o.Name] = o.Type.String()
+		}
+		for _, m := range svc.Models() {
+			if m.Name == "Disk" {
+				for _, f := range m.Fields {
+					got[f.JSONName] = f.Type.String()
+				}
+			}
+		}
+		if !maps.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
 }
