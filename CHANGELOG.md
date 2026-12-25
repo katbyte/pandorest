@@ -1,6 +1,7 @@
 ## Unreleased
 
 - **A long list read item by item is about a third faster,** and makes less work for memory: each item is read once.
+- **Fixed: a `NumbersAsText` name ending `*` missed a field that was only learned.** One that starts so is now read from text too.
 
 ## v0.20.0 (2026-12-24)
 

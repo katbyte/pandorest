@@ -274,3 +274,39 @@ func TestLearnFields(t *testing.T) {
 		t.Errorf("without LearnAnswers the records are %v, %v", models, err)
 	}
 }
+
+// A field learned in a record whose numbers a NumbersAsText workaround names by the start of their names is read as they are: seen as text or as
+// a number it is a number read from text, and a date, a yes or no, or a name that starts another way is as it was learned.
+func TestLearnFieldsReadsANamedRunOfNumbersFromText(t *testing.T) {
+	t.Parallel()
+
+	const document = `{"openapi": "3.0.1", "info": {"title": "Guests", "version": "1"}, "paths": {
+  "/guests": {"get": {"tags": ["Guests"], "operationId": "ListGuests", "responses": {"200": {"description": "", "content": {"application/json": {"schema": {"type": "array", "items": {"type": "object", "properties": {
+    "name": {"type": "string"}, "pressurecpusome": {"type": "number"}}}}}}}}}},
+  "/nodes": {"get": {"tags": ["Guests"], "operationId": "ListNodes", "responses": {"200": {"description": "", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Node"}}}}}}}}},
+  "components": {"schemas": {"Node": {"type": "object", "properties": {"node": {"type": "string"}, "load1": {"type": "number"}}}}}}`
+	answers := seen(t, map[string]string{
+		"GET /guests": `[{"name": "a", "pressurecpusome": "0.00", "pressurecpufull": "0.00", "pressureio": 3, "pressured": true, "pressuresince": "2026-01-02T03:04:05Z", "note": "0.00"}]`,
+		"GET /nodes":  `[{"node": "a", "load1": "0.5", "load5": "0.4"}]`,
+	})
+	cfg := config.Service{Name: "guests", Package: "guests", Naming: config.OperationIDNaming, LearnFields: true}
+	asText := workarounds.NumbersAsText(workarounds.About{Name: "guests-numbers-as-text", Service: "guests", Bug: "a guest's pressure and a node's load are written as text"}, "GET /guests [].pressure*", "Node.load*")
+
+	_, models, err := learned(t, cfg, document, answers, true, asText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for record, want := range map[string]map[string]string{
+		"ListGuestsAnswer": {"name": "String", "pressurecpusome": "TextNumber", "pressurecpufull": "TextNumber", "pressureio": "TextInteger", "pressured": "Boolean", "pressuresince": "String", "note": "String"},
+		"Node":             {"node": "String", "load1": "TextNumber", "load5": "TextNumber"},
+	} {
+		if !maps.Equal(models[record], want) {
+			t.Errorf("with the workaround %s is %v, want %v (the records are %v)", record, models[record], want, models)
+		}
+	}
+
+	// without the workaround the learned fields are what was seen
+	if _, models, err = learned(t, cfg, document, answers, true); err != nil || models["Node"]["load5"] != "String" || models["ListGuestsAnswer"]["pressureio"] != "Integer" {
+		t.Errorf("without the workaround the records are %v, %v", models, err)
+	}
+}
