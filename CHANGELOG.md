@@ -1,4 +1,4 @@
-## Unreleased
+## v0.20.2 (2026-12-25)
 
 - **Breaking: a Proxmox document's whole numbers are `int64`,** so sizes over 2 GB read on 32-bit machines. `Int64` does the same for any service.
 
