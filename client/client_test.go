@@ -895,6 +895,48 @@ func TestWithUserAgent(t *testing.T) {
 	}
 }
 
+// A Proxmox token is sent as its server reads one, and neither the token nor the secret inside it is repeated in an error.
+func TestProxmoxTokens(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		server string
+		token  client.Authorizer
+		sent   string
+	}{
+		{"Proxmox VE", client.PVEToken("root@pam!mcp=token-hidden-part"), "PVEAPIToken=root@pam!mcp=token-hidden-part"},
+		{"Proxmox Backup Server", client.PBSToken("root@pam!mcp:token-hidden-part"), "PBSAPIToken=root@pam!mcp:token-hidden-part"},
+	} {
+		c, got := serve(t, arr, tc.token, answer(http.StatusForbidden, `{"message": "`+tc.sent+` may not, nor token-hidden-part alone"}`))
+		_, err := execute(t, c, get("/nodes"))
+		if r, _ := got.last(t); r.Header.Get("Authorization") != tc.sent {
+			t.Errorf("%s: the token was sent as %q, want %q", tc.server, r.Header.Get("Authorization"), tc.sent)
+		}
+		if err == nil || !client.IsForbidden(err) || strings.Contains(err.Error(), "token-hidden-part") || strings.Count(err.Error(), "***") != 2 {
+			t.Errorf("%s: a refusal that repeats the token = %v", tc.server, err)
+		}
+	}
+}
+
+// named is a logger and a retry rule as options, taken by the client's own names for them: what a program writes to give either.
+func named(log client.Logger, retry client.Retry) []client.Option {
+	return []client.Option{client.WithLog(log), client.WithRetry(retry)}
+}
+
+// A program gives a logger and a retry rule by the client's names for them, and both are used.
+func TestLoggerAndRetryByName(t *testing.T) {
+	t.Parallel()
+
+	log := &tracer{}
+	c, got := serve(t, arr, client.APIKey("k"), answer(http.StatusServiceUnavailable, "busy"), named(log, client.Retry{Tries: 2, Wait: func(int) time.Duration { return 0 }})...)
+	if _, err := execute(t, c, get("/busy")); err == nil || got.count() != 2 {
+		t.Errorf("a rule of two tries: %v after %d requests", err, got.count())
+	}
+	if trace := strings.Join(log.lines, "\n"); !strings.Contains(trace, "/busy") {
+		t.Errorf("the logger was told nothing of the request:\n%s", trace)
+	}
+}
+
 // A server on another machine is reached over https unless the caller allows plain http, and a redirect does not get round that.
 func TestPlainHTTP(t *testing.T) {
 	t.Parallel()

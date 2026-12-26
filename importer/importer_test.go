@@ -1957,3 +1957,52 @@ func TestInt64(t *testing.T) {
 		}
 	}
 }
+
+// Each kind of document a service may vendor is read as its config says, and what a reader could not fold is logged under the service's name.
+func TestLoadDocument(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, file, text string
+		kind             config.Document
+		path, note       string
+	}{
+		{name: "OpenAPI", file: "mini-openapi-1.json", text: `{"openapi": "3.0.1", "info": {"title": "Mini", "version": "1"}, "paths": {"/items": {"get": {"responses": {"200": {"description": "ok"}}}}}}`, path: "/items"},
+		{name: "Swagger", file: "mini-swagger-1.json", text: `{"swagger": "2.0", "info": {"title": "Mini", "version": "1"}, "basePath": "/api", "paths": {"/items": {"get": {"responses": {"200": {"description": "ok"}}}}}}`, kind: config.SwaggerDocument, path: "/api/items"},
+		{name: "JSON-RPC", file: "mini-methods-1.json", text: `{"a.get": {"accepts": [], "returns": [{"title": "Thing", "type": "object", "properties": {"id": {"title": "id", "type": "integer"}}}]}, "b.get": {"accepts": [], "returns": [{"title": "Thing", "type": "object", "properties": {"name": {"title": "name", "type": "string"}}}]}}`, kind: config.JSONRPCDocument, path: "a.get", note: "mini: two records are named Thing and differ, so the second is Thing2"},
+		{name: "Proxmox", file: "mini-apidoc-1.json", text: `var apiSchema = [{"path": "/nodes", "info": {"GET": {"description": "Nodes.", "returns": {"type": "null"}}}}];`, kind: config.ProxmoxDocument, path: "/api2/json/nodes", note: "mini: 1 reads said to answer nothing have their answers left open"},
+	} {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, config.DefaultDir), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, config.DefaultDir, tc.file), []byte(tc.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Service{Name: "mini", Package: "mini", Naming: config.PathNaming, Document: tc.kind}.In(root).Resolve()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var logged []string
+		spec, err := LoadDocument(cfg, func(line string) { logged = append(logged, line) })
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if spec.Paths[tc.path] == nil {
+			t.Errorf("%s: no %s among the paths %q", tc.name, tc.path, slices.Collect(maps.Keys(spec.Paths)))
+		}
+		if tc.note != "" && !slices.Contains(logged, tc.note) || tc.note == "" && len(logged) > 0 {
+			t.Errorf("%s: logged %q, want %q", tc.name, logged, tc.note)
+		}
+
+		// with no log to tell, the document reads the same
+		if quiet, err := LoadDocument(cfg, nil); err != nil || len(quiet.Paths) != len(spec.Paths) {
+			t.Errorf("%s with no log: %v", tc.name, err)
+		}
+	}
+
+	if _, err := LoadDocument(config.Service{Name: "mini", Spec: "missing.json"}.In(t.TempDir()), nil); !os.IsNotExist(err) {
+		t.Errorf("a document that is not there = %v", err)
+	}
+}

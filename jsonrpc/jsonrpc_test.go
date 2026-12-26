@@ -1,6 +1,8 @@
 package jsonrpc_test
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -320,5 +322,38 @@ func TestParseRefuses(t *testing.T) {
 				t.Errorf("Parse = %v, want containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// A description is read from a file as it is from its text, and a file that is missing or is not a description is an error naming the file.
+func TestLoad(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	good, bad := filepath.Join(dir, "truenas-methods-25.10.7.json"), filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(good, []byte(description), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bad, []byte(`[]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	parsed, parsedNotes, err := jsonrpc.Parse([]byte(description), "TrueNAS", "25.10.7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, notes, err := jsonrpc.Load(good, "TrueNAS", "25.10.7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.Info != parsed.Info || len(spec.Paths) != len(parsed.Paths) || spec.Paths["pool.query"].Call == nil || !slices.Equal(notes, parsedNotes) || len(notes) == 0 {
+		t.Errorf("Load = info %+v, %d paths, notes %q; Parse gave %+v, %d paths, notes %q", spec.Info, len(spec.Paths), notes, parsed.Info, len(parsed.Paths), parsedNotes)
+	}
+
+	if _, _, err := jsonrpc.Load(bad, "TrueNAS", "25.10.7"); err == nil || !strings.HasPrefix(err.Error(), bad+": ") {
+		t.Errorf("a file that is not a description = %v", err)
+	}
+	if _, _, err := jsonrpc.Load(filepath.Join(dir, "missing.json"), "TrueNAS", "25.10.7"); !os.IsNotExist(err) {
+		t.Errorf("a missing file = %v", err)
 	}
 }

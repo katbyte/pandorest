@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -134,6 +135,41 @@ func TestUsage(t *testing.T) {
 	}
 	if _, _, err := runCmd(t, "import", "-root", t.TempDir()); err == nil || !strings.Contains(err.Error(), "mini: no document api-defs/mini-openapi-<version>.json") {
 		t.Errorf("import with no document = %v", err)
+	}
+}
+
+// mainArgs names the variable that has a copy of the test program run Main with the arguments it holds, one to a line.
+const mainArgs = "PANDOREST_TEST_MAIN_ARGS"
+
+// Main runs the command the program was started with, and on a failure says why and exits 1. It exits, so it runs in a copy of the test program.
+func TestMainCommand(t *testing.T) {
+	t.Parallel()
+
+	if args, ok := os.LookupEnv(mainArgs); ok {
+		os.Args = append([]string{"pandorest"}, strings.Split(args, "\n")...)
+		pandorest.Main(repository)
+
+		return
+	}
+
+	main := func(args ...string) (string, error) {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestMainCommand$") //nolint:gosec // the test program itself
+		cmd.Env = append(os.Environ(), mainArgs+"="+strings.Join(args, "\n"))
+		out, err := cmd.CombinedOutput()
+
+		return string(out), err
+	}
+
+	root := newRepository(t)
+	out, err := main("import", "-quiet", "-root", root)
+	if _, missing := os.Stat(filepath.Join(root, "api-defs", "mini-1.9")); err != nil || missing != nil || !strings.Contains(out, "mini: 2 operations") {
+		t.Errorf("import = %v, definitions %v:\n%s", err, missing, out)
+	}
+
+	var exit *exec.ExitError
+	out, err = main("frobnicate", "-root", root)
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(out, `pandorest: unknown command "frobnicate"`) {
+		t.Errorf("an unknown command = %v:\n%s", err, out)
 	}
 }
 
