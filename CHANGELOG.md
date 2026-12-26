@@ -1,4 +1,4 @@
-## Unreleased
+## v0.21.2 (2026-12-26)
 
 - **Fixed: generated tests opened a connection for every canned answer,** thousands a run, which could use up a machine's ports. They now open none.
 - **Built with go-kt v0.12.1,** so a server that takes this release moves to it too.
