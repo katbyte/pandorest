@@ -877,6 +877,24 @@ func TestOptions(t *testing.T) {
 	}
 }
 
+// A program built on a service's package sends its own name where it gives one, and the service's where it gives none.
+func TestWithUserAgent(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ given, want string }{{"exporter/2.0.0", "exporter/2.0.0"}, {"", "arr-test/1.2.3"}} {
+		c, got := serve(t, arr, client.APIKey("k"), func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{}`)) }, client.WithUserAgent(tc.given))
+		for _, as := range []*client.Client{c, c.As(client.APIKey("other"))} {
+			if _, err := execute(t, as, get("/x")); err != nil {
+				t.Fatal(err)
+			}
+
+			if r, _ := got.last(t); r.Header.Get("User-Agent") != tc.want {
+				t.Errorf("WithUserAgent(%q) sent %q, want %q", tc.given, r.Header.Get("User-Agent"), tc.want)
+			}
+		}
+	}
+}
+
 // A server on another machine is reached over https unless the caller allows plain http, and a redirect does not get round that.
 func TestPlainHTTP(t *testing.T) {
 	t.Parallel()
