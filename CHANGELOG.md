@@ -1,4 +1,4 @@
-## Unreleased
+## v0.21.1 (2026-12-26)
 
 - **Plain http can be allowed for named servers only.** `client.WithPlainHTTPFor("http://nas:8989")` allows those and still refuses the rest.
 - **A program can hold its own connections to the plain http rule,** such as a websocket: `client.OverNetwork` and `client.PlainHTTPFor`.
