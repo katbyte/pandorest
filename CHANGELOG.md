@@ -1,5 +1,6 @@
 ## Unreleased
 
+- **Breaking: built with go-kt v0.11.0,** so a server that takes this release moves to it, and to its `EnableWrite`.
 - **A program built on a server's package can send its own name,** so the server's log says who called: `client.WithUserAgent`.
 - **Fixed: a generated `Is…` check for empty text was true for null.**
 
