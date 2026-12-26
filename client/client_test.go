@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -155,7 +156,7 @@ func (accepting) ToQuery() *client.QueryParams { return &client.QueryParams{} }
 func TestNew(t *testing.T) {
 	t.Parallel()
 
-	for url, want := range map[string]string{ //nolint:gosec // the password is the test: a refusal must not repeat it
+	for address, want := range map[string]string{ //nolint:gosec // the password is the test: a refusal must not repeat it
 		"":                             "a server url is required",
 		"http://nas:8989\x7f":          "the server url cannot be read as one: it must be the address Arr answers on, e.g. https://nas:8989",
 		"http://user:hunter2@nas:8989": "the server url must not contain credentials",
@@ -164,9 +165,9 @@ func TestNew(t *testing.T) {
 		"http://nas:8989?apikey=abc":   `server url "http://nas:8989?apikey=REDACTED" must not carry a query or a fragment`,
 		"http://nas:8989#top":          "must not carry a query or a fragment",
 	} {
-		_, err := arr.New(url, client.APIKey("k"))
+		_, err := arr.New(address, client.APIKey("k"))
 		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "abc") {
-			t.Errorf("New(%q) = %v, want containing %q", url, err, want)
+			t.Errorf("New(%q) = %v, want containing %q", address, err, want)
 		}
 	}
 	if _, err := arr.New("http://nas:8989", nil); err == nil || err.Error() != "an authorizer is required" {
@@ -941,20 +942,20 @@ func TestLoggerAndRetryByName(t *testing.T) {
 func TestPlainHTTP(t *testing.T) {
 	t.Parallel()
 
-	for _, url := range []string{"http://nas:8989", "http://192.168.1.10/arr", "http://localhost.example.com", "HTTP://nas:8989"} {
-		_, err := arr.New(url, client.APIKey("k"))
-		if !errors.Is(err, client.ErrPlainHTTP) || !strings.Contains(err.Error(), "use https") || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(url)) {
-			t.Errorf("New(%q) = %v, want it refused as plain http, naming the url", url, err)
+	for _, address := range []string{"http://nas:8989", "http://192.168.1.10/arr", "http://localhost.example.com", "HTTP://nas:8989"} {
+		_, err := arr.New(address, client.APIKey("k"))
+		if !errors.Is(err, client.ErrPlainHTTP) || !strings.Contains(err.Error(), "use https") || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(address)) {
+			t.Errorf("New(%q) = %v, want it refused as plain http, naming the url", address, err)
 		}
-		if _, err := arr.New(url, client.APIKey("k"), client.WithPlainHTTP()); err != nil {
-			t.Errorf("New(%q) with plain http allowed = %v", url, err)
+		if _, err := arr.New(address, client.APIKey("k"), client.WithPlainHTTP()); err != nil {
+			t.Errorf("New(%q) with plain http allowed = %v", address, err)
 		}
 	}
 
 	// this machine's own addresses, and https anywhere, need no asking
-	for _, url := range []string{"http://localhost:8989", "http://127.0.0.1:8989", "http://127.8.9.1", "http://[::1]:8989", "http://arr.localhost", "https://nas:8989"} {
-		if _, err := arr.New(url, client.APIKey("k")); err != nil {
-			t.Errorf("New(%q) = %v", url, err)
+	for _, address := range []string{"http://localhost:8989", "http://127.0.0.1:8989", "http://127.8.9.1", "http://[::1]:8989", "http://arr.localhost", "https://nas:8989"} {
+		if _, err := arr.New(address, client.APIKey("k")); err != nil {
+			t.Errorf("New(%q) = %v", address, err)
 		}
 	}
 
@@ -998,6 +999,109 @@ func TestPlainHTTP(t *testing.T) {
 	}
 	if _, err := execute(t, c, get("/x")); err != nil || carried != 2 {
 		t.Errorf("a redirect to plain http, allowed = %v after %d requests", err, carried)
+	}
+}
+
+// Plain http can be allowed for the servers named and no other: a server is named by its host and port, and a redirect is held to the same list.
+func TestPlainHTTPFor(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		named, server string
+		allowed       bool
+	}{
+		{"http://nas:8989", "http://nas:8989", true},
+		{"http://nas:8989/arr/", "http://NAS:8989", true},
+		{"nas:8989", "http://nas:8989/arr", true},
+		{"HTTP://Nas:8989", "http://nas:8989", true},
+		{"http://nas", "http://nas:80", true},
+		{"nas", "http://nas", true},
+		{"ws://nas:8989", "http://nas:8989", true},
+		{"http://[fd00::1]:8989", "http://[fd00::1]:8989", true},
+		{"http://nas:8989", "http://nas:9090", false},
+		{"http://nas:8989", "http://nas", false},
+		{"http://nas:8989", "http://other:8989", false},
+		{"http://nas:8989", "http://nas.example.com:8989", false},
+	} {
+		_, err := arr.New(tc.server, client.APIKey("k"), client.WithPlainHTTPFor("http://first:1", tc.named))
+		if tc.allowed && err != nil || !tc.allowed && !errors.Is(err, client.ErrPlainHTTP) {
+			t.Errorf("New(%q) with plain http allowed for %q = %v, want allowed %t", tc.server, tc.named, err, tc.allowed)
+		}
+	}
+
+	// naming a server allows nothing over https or on this machine that was not allowed already, and takes nothing away
+	for _, server := range []string{"https://other", "http://localhost:8989"} {
+		if _, err := arr.New(server, client.APIKey("k"), client.WithPlainHTTPFor("nas:8989")); err != nil {
+			t.Errorf("New(%q) with plain http allowed for another = %v", server, err)
+		}
+	}
+
+	// what is named has to be a plain http address, and one with a password in it is not repeated
+	for _, named := range []string{"https://nas:8989", "", "ftp://nas", "http://", "http://admin:hunter22@nas:8989", "nas:port"} {
+		_, err := arr.New("https://nas", client.APIKey("k"), client.WithPlainHTTPFor(named))
+		if err == nil || errors.Is(err, client.ErrPlainHTTP) || !strings.Contains(err.Error(), "not a plain http address") || strings.Contains(err.Error(), "hunter22") {
+			t.Errorf("plain http allowed for %q = %v, want New to refuse the name", named, err)
+		}
+	}
+
+	following := client.Service{FollowRedirects: true}
+	for to, allowed := range map[string]bool{"http://nas:8989/x": true, "http://nas:9090/x": false, "http://other:8989/x": false, "https://other/x": true} {
+		carried := 0
+		base := roundTripper(func(r *http.Request) (*http.Response, error) {
+			carried++
+			if carried == 1 {
+				return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": []string{to}}, Body: http.NoBody, Request: r}, nil
+			}
+
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}")), Request: r}, nil
+		})
+
+		c, err := following.New("https://nas", client.APIKey("k"), client.WithTransport(base), client.WithPlainHTTPFor("http://nas:8989"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = execute(t, c, get("/x"))
+		if followed := err == nil && carried == 2; followed != allowed || !allowed && (!errors.Is(err, client.ErrPlainHTTP) || carried != 1) {
+			t.Errorf("a redirect to %s = %v after %d requests, want followed %v", to, err, carried, allowed)
+		}
+	}
+}
+
+// A program asks the client's own rule of an address it reaches itself: whether it is plain on another machine, and whether it is one named.
+func TestOverNetwork(t *testing.T) {
+	t.Parallel()
+
+	for address, over := range map[string]bool{
+		"http://nas:8989": true, "ws://nas:8123/api/websocket": true, "http://192.168.1.10": true, "http://localhost.example.com": true,
+		"https://nas:8989": false, "wss://nas:8123": false, "http://localhost:8989": false, "ws://127.0.0.1:6052": false, "ws://[::1]:6052": false, "http://ha.localhost": false,
+	} {
+		u, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := client.OverNetwork(u); got != over {
+			t.Errorf("OverNetwork(%s) = %t", address, got)
+		}
+	}
+
+	socket, err := url.Parse("ws://nas:8123/api/websocket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		named []string
+		want  bool
+	}{
+		{[]string{"http://nas:8123"}, true},
+		{[]string{"http://other:8123", "nas:8123"}, true},
+		{[]string{"http://nas:8124", "http://nas"}, false},
+		{[]string{"https://nas:8123", "not an address at all"}, false},
+		{nil, false},
+	} {
+		if got := client.PlainHTTPFor(socket, tc.named...); got != tc.want {
+			t.Errorf("PlainHTTPFor(%s, %q) = %t", socket, tc.named, got)
+		}
 	}
 }
 
