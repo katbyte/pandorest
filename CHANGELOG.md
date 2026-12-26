@@ -1,6 +1,7 @@
 ## Unreleased
 
 - **A program built on a server's package can send its own name,** so the server's log says who called: `client.WithUserAgent`.
+- **Fixed: a generated `Is…` check for empty text was true for null.**
 
 ## v0.20.2 (2026-12-25)
 
